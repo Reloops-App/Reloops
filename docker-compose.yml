@@ -1,15 +1,319 @@
+# Reloops with a self-contained Supabase backend.
+#
+# Every container is declared here; nothing is started through the Docker
+# socket. Supabase image versions match what Supabase CLI 2.119.0 runs for
+# `pnpm start`, so Docker and local development use the same backend.
+#
+# Quick start (no checkout needed, just this file):
+#   docker run --rm ghcr.io/causefx/reloops:latest gen-keys > .env
+#   docker compose up -d
+#   open http://127.0.0.1:6173
+#
+# Building from source instead of pulling: see docker-compose.build.yml.
+# All settings: docs/DOCKER.md.
+
+name: reloops
+
+x-reloops-image: &reloops-image ${RELOOPS_IMAGE:-ghcr.io/causefx/reloops:latest}
+x-postgres-image: &postgres-image supabase/postgres:15.19.0.002
+
 services:
-  reloops:
-    image: reloops-oss:local
-    build:
-      context: .
-      dockerfile: Dockerfile
+  # Copies Kong, database and edge-function files from the Reloops image into
+  # the shared reloops-config volume. Runs on every `up`, so pulling a new
+  # image also updates the gateway routes, functions and setup SQL.
+  reloops-init:
+    image: *reloops-image
+    command: ["init"]
+    restart: "no"
+    volumes:
+      - reloops-config:/reloops-config
+
+  db:
+    image: *postgres-image
+    restart: unless-stopped
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Keeps the pgsodium root key with the data between container rebuilds.
+      - db-config:/etc/postgresql-custom
     environment:
-      FRONTEND_URL: ${FRONTEND_URL:-http://127.0.0.1:6173}
-      RELOOPS_BACKEND_DIR: ${RELOOPS_HOST_PATH:-${PWD}}
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run gen-keys to create .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?run gen-keys to create .env}
+      JWT_EXP: ${JWT_EXPIRY:-3600}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "log_min_messages=fatal"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Sets service role passwords and JWT settings. Idempotent; runs every start.
+  db-setup:
+    image: *postgres-image
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      reloops-init:
+        condition: service_completed_successfully
+    volumes:
+      - reloops-config:/reloops:ro
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRY: ${JWT_EXPIRY:-3600}
+    entrypoint: ["psql", "-h", "db", "-U", "supabase_admin", "-d", "postgres", "-f", "/reloops/db/setup.sql"]
+
+  auth:
+    image: supabase/gotrue:v2.197.0
+    restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      API_EXTERNAL_URL: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      GOTRUE_SITE_URL: ${RELOOPS_PUBLIC_URL:-http://127.0.0.1:6173}
+      GOTRUE_URI_ALLOW_LIST: ${ADDITIONAL_REDIRECT_URLS:-${RELOOPS_PUBLIC_URL:-http://127.0.0.1:6173}}
+      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: ${JWT_EXPIRY:-3600}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_ISSUER: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      # Matches `supabase start`: accounts work without a confirmation email.
+      # Set to false once SMTP is configured if you want confirmations.
+      GOTRUE_MAILER_AUTOCONFIRM: ${ENABLE_EMAIL_AUTOCONFIRM:-true}
+      GOTRUE_MAILER_URLPATHS_INVITE: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}/auth/v1/verify
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:-}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:-587}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-}
+      GOTRUE_SMTP_PASS: ${SMTP_PASS:-}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL:-admin@example.com}
+      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-Reloops}
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rest:
+    image: postgrest/postgrest:v16.4
+    restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public,storage,graphql_public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      PGRST_ADMIN_SERVER_PORT: 3001
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  realtime:
+    image: supabase/realtime:v2.140.3
+    restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    networks:
+      default:
+        # Realtime reads its tenant from the Host header, so Kong calls it by
+        # the tenant id that SEED_SELF_HOST creates.
+        aliases:
+          - realtime-dev
+    environment:
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: ${REALTIME_DB_ENC_KEY:?run gen-keys to create .env}
+      API_JWT_SECRET: ${JWT_SECRET}
+      METRICS_JWT_SECRET: ${JWT_SECRET}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?run gen-keys to create .env}
+      APP_NAME: realtime
+      ERL_AFLAGS: -proto_dist inet_tcp
+      DNS_NODES: "''"
+      RLIMIT_NOFILE: "10000"
+      SEED_SELF_HOST: "true"
+      RUN_JANITOR: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-sSfL", "--head", "-o", "/dev/null", "-H", "Host:realtime-dev", "http://127.0.0.1:4000/api/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  storage:
+    image: supabase/storage-api:v1.79.28
+    restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+      rest:
+        condition: service_started
+    volumes:
+      - storage-data:/var/lib/storage
+    environment:
+      ANON_KEY: ${ANON_KEY:?run gen-keys to create .env}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?run gen-keys to create .env}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD}@db:5432/postgres
+      # 2 GiB, matching storage.file_size_limit in supabase/config.toml.
+      FILE_SIZE_LIMIT: ${STORAGE_FILE_SIZE_LIMIT:-2147483648}
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      STORAGE_S3_REGION: local
+      REGION: local
+      GLOBAL_S3_BUCKET: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      IMAGE_TRANSFORMATION_ENABLED: "false"
+      TUS_URL_PATH: /storage/v1/upload/resumable
+      UPLOAD_FILE_SIZE_LIMIT: "52428800000"
+      UPLOAD_FILE_SIZE_LIMIT_STANDARD: "5242880000"
+      SIGNED_UPLOAD_URL_EXPIRATION_TIME: "7200"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5000/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Runs supabase/functions with the router in docker/functions-main, which
+  # applies each function's verify_jwt setting from supabase/config.toml.
+  functions:
+    image: supabase/edge-runtime:v1.77.1
+    restart: unless-stopped
+    depends_on:
+      reloops-init:
+        condition: service_completed_successfully
+        restart: true
+    volumes:
+      - reloops-config:/home/deno/reloops
+      - deno-cache:/root/.cache/deno
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      SUPABASE_URL: http://kong:8000
+      URL_SUPABASE: http://kong:8000
       SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}
-      SUPABASE_INTERNAL_URL: ${RELOOPS_DOCKER_SUPABASE_URL:-http://host.docker.internal:56321}
-      SUPABASE_DB_URL: ${RELOOPS_DOCKER_DB_URL:-postgresql://postgres:postgres@host.docker.internal:56322/postgres?sslmode=disable}
+      PUBLIC_SUPABASE_URL: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/postgres
+      FRONTEND_URL: ${RELOOPS_PUBLIC_URL:-http://127.0.0.1:6173}
+      SCREENSHOTONE_ACCESS_KEY: ${SCREENSHOTONE_ACCESS_KEY:-}
+    command: ["start", "--main-service=/home/deno/reloops/main", "--port=9000"]
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 1 bash -c '</dev/tcp/127.0.0.1/9000'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The API gateway the browser talks to (SUPABASE_PUBLIC_URL).
+  kong:
+    image: kong:2.8.1
+    restart: unless-stopped
+    depends_on:
+      reloops-init:
+        condition: service_completed_successfully
+        restart: true
+      auth:
+        condition: service_started
+      rest:
+        condition: service_started
+      realtime:
+        condition: service_started
+      storage:
+        condition: service_started
+      functions:
+        condition: service_started
+    ports:
+      - ${RELOOPS_BIND_ADDRESS:-127.0.0.1}:${RELOOPS_API_PORT:-56321}:8000
+    volumes:
+      - reloops-config:/reloops:ro
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /reloops/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_DNS_NOT_FOUND_TTL: 1
+      KONG_DNS_VALID_TTL: 5
+      KONG_PLUGINS: request-transformer,cors
+      KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: 160k
+      KONG_NGINX_PROXY_PROXY_BUFFERS: 64 160k
+      KONG_NGINX_WORKER_PROCESSES: 2
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Applies supabase/migrations, then creates or updates the storage buckets.
+  # A failed migration stops here, before the app starts, and leaves data as-is.
+  migrate:
+    image: *reloops-image
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      auth:
+        condition: service_healthy
+      rest:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+      kong:
+        condition: service_healthy
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+
+  reloops:
+    image: *reloops-image
+    command: ["app"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      functions:
+        condition: service_healthy
+      realtime:
+        condition: service_healthy
+    ports:
+      - ${RELOOPS_BIND_ADDRESS:-127.0.0.1}:${RELOOPS_WEB_PORT:-6173}:6173
+    environment:
+      FRONTEND_URL: ${RELOOPS_PUBLIC_URL:-http://127.0.0.1:6173}
+      SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}
+      ANON_KEY: ${ANON_KEY}
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY}
+      ASSET_SOURCE_BASE_URL: http://kong:8000/storage/v1/object/public/assets
       ASSET_AI_PROVIDER: ${ASSET_AI_PROVIDER:-mock}
       ASSET_AI_MODEL: ${ASSET_AI_MODEL:-gpt-4.1-mini}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -22,15 +326,69 @@ services:
       ASSET_AI_FFPROBE_TIMEOUT_MS: ${ASSET_AI_FFPROBE_TIMEOUT_MS:-10000}
       ASSET_AI_MAX_VIDEO_FRAMES: ${ASSET_AI_MAX_VIDEO_FRAMES:-3}
       ASSET_AI_VIDEO_FRAME_WIDTH: ${ASSET_AI_VIDEO_FRAME_WIDTH:-720}
-    ports:
-      - "127.0.0.1:${RELOOPS_WEB_PORT:-6173}:6173"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      # The CLI's sibling containers need the same absolute path the host sees.
-      # Application code and Linux dependencies stay inside the built image.
-      - ./supabase:${RELOOPS_HOST_PATH:-${PWD}}/supabase
-    init: true
-    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:6173/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
     stop_grace_period: 30s
+
+  # Optional database UI: docker compose --profile studio up -d
+  # Studio has no login of its own, so keep it on 127.0.0.1.
+  meta:
+    image: supabase/postgres-meta:v0.99.0
+    profiles: ["studio"]
+    restart: unless-stopped
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    environment:
+      PG_META_PORT: 8080
+      PG_META_DB_HOST: db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_NAME: postgres
+      PG_META_DB_USER: postgres
+      PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      CRYPTO_KEY: ${SECRET_KEY_BASE}
+
+  studio:
+    image: supabase/studio:2026.09.28-sha-5e59b60
+    profiles: ["studio"]
+    restart: unless-stopped
+    depends_on:
+      meta:
+        condition: service_started
+    ports:
+      - 127.0.0.1:${RELOOPS_STUDIO_PORT:-56323}:3000
+    environment:
+      HOSTNAME: 0.0.0.0
+      STUDIO_PG_META_URL: http://meta:8080
+      PG_META_CRYPTO_KEY: ${SECRET_KEY_BASE}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DEFAULT_ORGANIZATION_NAME: Reloops
+      DEFAULT_PROJECT_NAME: Reloops
+      SUPABASE_URL: http://kong:8000
+      SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:-http://127.0.0.1:56321}
+      SUPABASE_ANON_KEY: ${ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+
+  # Optional mail catcher for sign-up and password emails:
+  #   docker compose --profile mail up -d, with SMTP_HOST=mailpit and SMTP_PORT=1025
+  mailpit:
+    image: axllent/mailpit:v1.31.3
+    profiles: ["mail"]
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:${RELOOPS_MAIL_PORT:-56324}:8025
+
+volumes:
+  db-data:
+  db-config:
+  storage-data:
+  reloops-config:
+  deno-cache:

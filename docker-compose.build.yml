@@ -1,0 +1,24 @@
+# Build the Reloops image from this checkout instead of pulling it.
+#
+#   pnpm docker:start
+#
+# which generates .env.docker once (kept apart from the pnpm development .env)
+# and runs:
+#
+#   docker compose --env-file .env.docker \
+#     -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait reloops
+
+x-build: &build
+  context: .
+  dockerfile: Dockerfile
+
+services:
+  reloops-init:
+    image: reloops:local
+    build: *build
+  migrate:
+    image: reloops:local
+    build: *build
+  reloops:
+    image: reloops:local
+    build: *build

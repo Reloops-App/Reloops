@@ -4,28 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { createServer, connect } from "node:net";
-import { createTCPForwarder } from "./docker-local-cli.mjs";
 import { createWebServer } from "./serve-web.mjs";
 import { configureDockerWeb } from "./configure-docker-web.mjs";
-
-test("CLI loopback forwarding carries database bytes to the sibling service", async () => {
-  const target = createServer(socket => socket.pipe(socket));
-  target.listen(0, "127.0.0.1"); await once(target, "listening");
-  const forwarder = createTCPForwarder("127.0.0.1", target.address().port);
-  forwarder.listen(0, "127.0.0.1"); await once(forwarder, "listening");
-  const client = connect(forwarder.address().port, "127.0.0.1");
-  try {
-    await once(client, "connect");
-    const response = once(client, "data");
-    client.write(Buffer.from([0, 1, 255, 42]));
-    assert.deepEqual((await response)[0], Buffer.from([0, 1, 255, 42]));
-  } finally {
-    client.destroy();
-    await new Promise(resolve => forwarder.close(resolve));
-    await new Promise(resolve => target.close(resolve));
-  }
-});
 
 test("built app serves SPA routes, PDF workers, HEAD requests, and health without exposing missing assets", async () => {
   const dir = mkdtempSync(join(tmpdir(), "reloops-web-test-"));
@@ -95,4 +75,44 @@ test("startup waits for stable project sharing readiness, not just bootstrap", a
   await assert.rejects(waitForFunctions({ pollIntervalMs: 1, timeoutMs: 5, fetchImpl: async () => {
     throw new Error("Backend unavailable");
   }}), /startup timeout/);
+});
+
+test("functions router config keeps config.toml verify_jwt settings and skips shared folders", async () => {
+  const { buildFunctionsConfig, parseVerifyJwt } = await import("./docker-functions-config.mjs");
+  assert.deepEqual(
+    parseVerifyJwt('[functions.share]\nverify_jwt = false # public\n[functions."api-keys"]\nverify_jwt = true\n[api]\nverify_jwt = false\n'),
+    { share: false, "api-keys": true },
+  );
+  const config = buildFunctionsConfig({
+    functionsDir: "supabase/functions",
+    configToml: readFileSync("supabase/config.toml", "utf8"),
+    routerRoot: "/home/deno/reloops",
+  });
+  assert.equal(config._shared, undefined);
+  // Public share links must stay reachable without a session.
+  for (const name of ["share", "project-share", "api-assets"]) assert.equal(config[name].verifyJWT, false, name);
+  // Functions without a config.toml section keep Supabase's default.
+  assert.equal(config.bootstrap.verifyJWT, true);
+  assert.equal(config["api-assets"].importMapPath, "/home/deno/reloops/supabase/functions/api-assets/deno.json");
+});
+
+test("gen-keys signs anon and service keys with the generated JWT secret", async () => {
+  const { createHmac } = await import("node:crypto");
+  const { generateEnv } = await import("./docker-gen-keys.mjs");
+  const env = Object.fromEntries(generateEnv().split("\n").filter(line => /^[A-Z_]+=/.test(line)).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  for (const key of ["POSTGRES_PASSWORD", "JWT_SECRET", "ANON_KEY", "SERVICE_ROLE_KEY", "SECRET_KEY_BASE", "REALTIME_DB_ENC_KEY"]) assert.ok(env[key], key);
+  assert.equal(env.REALTIME_DB_ENC_KEY.length, 16);
+  assert.ok(env.SECRET_KEY_BASE.length >= 64);
+  for (const [name, role] of [["ANON_KEY", "anon"], ["SERVICE_ROLE_KEY", "service_role"]]) {
+    const [header, payload, signature] = env[name].split(".");
+    assert.equal(createHmac("sha256", env.JWT_SECRET).update(`${header}.${payload}`).digest("base64url"), signature);
+    assert.equal(JSON.parse(Buffer.from(payload, "base64url")).role, role);
+  }
+  assert.notEqual(generateEnv(), generateEnv());
+});
+
+test("Docker Kong config routes every API the app uses and carries no secrets", () => {
+  const kong = readFileSync("docker/kong/kong.yml", "utf8");
+  for (const path of ["/auth/v1/", "/rest/v1/", "/realtime/v1/", "/storage/v1/", "/functions/v1/"]) assert.match(kong, new RegExp(`- ${path.replace(/\//g, "\\/")}\\n`), path);
+  assert.doesNotMatch(kong, /eyJ|\$\{|SERVICE_ROLE|JWT_SECRET/);
 });

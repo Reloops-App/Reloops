@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
 function readEnv() {
   const env = {};
+  // The Docker migrate job passes settings as environment variables only.
+  if (!existsSync(".env")) return env;
   for (const line of readFileSync(".env", "utf8").split(/\r?\n/)) {
     const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
     if (match) env[match[1]] = match[2];

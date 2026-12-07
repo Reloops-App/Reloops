@@ -28,12 +28,13 @@
 </p>
 
 ```bash
-git clone https://github.com/Reloops-App/reloops.git
-cd reloops
-docker compose up -d --build --wait --wait-timeout 600
+mkdir reloops && cd reloops
+curl -fsSLO https://raw.githubusercontent.com/causefx/Reloops/main/docker-compose.yml
+docker run --rm ghcr.io/causefx/reloops:latest gen-keys > .env
+docker compose up -d --wait --wait-timeout 900 reloops
 ```
 
-Then open **http://127.0.0.1:6173**. For manual pnpm setup, environment variables, and ports, see the [Local Setup Guide](docs/SETUP.md).
+Then open **http://127.0.0.1:6173**. Every service, Supabase included, is a normal Compose container. See [Running Reloops with Docker](docs/DOCKER.md) for settings, backups and reverse proxies, or the [Local Setup Guide](docs/SETUP.md) to build from source or develop with pnpm.
 
 ## 🗂️ Every File Type
 

@@ -15,7 +15,7 @@
     "supabase:share": "sh scripts/supabase-cli.sh functions serve share --env-file .env",
     "supabase:functions": "sh scripts/supabase-cli.sh functions serve --env-file .env",
     "worker:asset-intelligence": "pnpm --filter @reloops/asset-intelligence-worker dev",
-    "docker:start": "docker compose up --build",
+    "docker:start": "pnpm docker:keys && docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait reloops",
     "docker:stop": "sh scripts/docker-stop.sh",
     "docker:asset-intelligence": "sh scripts/docker-asset-intelligence-worker.sh",
     "ai:requeue": "node scripts/requeue-asset-intelligence.mjs",
@@ -30,7 +30,8 @@
     "test:integration": "RELOOPS_TEST_INTEGRATION=1 playwright test",
     "test:runtime": "node scripts/runtime-smoke.mjs",
     "test:project-guest-portal": "node --experimental-strip-types --test scripts/project-guest-portal.spec.mjs",
-    "test:private-asset-urls": "node --experimental-strip-types --test scripts/private-asset-urls.spec.mjs"
+    "test:private-asset-urls": "node --experimental-strip-types --test scripts/private-asset-urls.spec.mjs",
+    "docker:keys": "node scripts/docker-gen-keys.mjs --write .env.docker"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",

@@ -13,10 +13,16 @@ For manual local development without Docker Compose, you will also need Node.js 
 From the repository root, run:
 
 ```bash
-docker compose up -d --build --wait --wait-timeout 600
+pnpm docker:start
 ```
 
-No host Node.js or pnpm installation is required. The first build downloads dependencies and Supabase images; later starts reuse them. Copy `.env.example` to `.env` only if you want to customize settings before starting. Keep an existing `.env` when upgrading.
+or, without Node.js or pnpm on the host:
+
+```bash
+docker run --rm -v "$PWD":/out -w /out node:22-alpine node scripts/docker-gen-keys.mjs --write .env.docker
+docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.build.yml \
+  up -d --build --wait --wait-timeout 900 reloops
+```
 
 Open:
 
@@ -24,68 +30,14 @@ Open:
 http://127.0.0.1:6173
 ```
 
-Supabase Studio:
+Every container (Postgres, Auth, PostgREST, Realtime, Storage, Edge Functions, the Kong gateway and the app) is declared in `docker-compose.yml`; nothing is started through the Docker socket. Settings and secrets for a checkout live in `.env.docker`, separate from the `.env` used for manual development. To run the published image without a checkout, see [Running Reloops with Docker](DOCKER.md).
 
-```text
-http://127.0.0.1:56323
-```
-
-The Docker setup handles the full local stack:
-
-- starts Supabase through Docker
-- applies local migrations
-- fills local Supabase keys into environment files inside the app container
-- configures the built browser app with public connection settings
-- serves Edge Functions
-- starts the asset intelligence worker
-- serves the production web build and exposes a `/healthz` health check
-
-The multi-stage image builds the web app and worker with Linux dependencies. The runtime includes Node, ffmpeg/ffprobe, Supabase CLI, and Docker CLI; it does not run Vite or install dependencies on startup. The Compose service mounts the Docker socket and only the checkout's `supabase` directory so the CLI can manage sibling backend containers and mount edge function code at its real host path. The web app and worker run from the image, independently of host `node_modules`.
-
-This setup still requires the repository's backend files. It builds a local image named `reloops-oss:local`; these instructions do not assume an image has been published to a registry. Run Compose from the repository root so `${PWD}` matches the backend path. Docker Desktop must allow access to that directory.
-
-Inspect startup and health:
+Startup applies pending migrations in a separate `migrate` service. If a migration fails, the app does not start and your data is left as it was. Back up the database and storage volumes before upgrades; [Running Reloops with Docker](DOCKER.md#backups) has the commands, the full list of settings, reverse proxy notes, and the optional Studio and mail catcher.
 
 ```bash
-docker compose logs -f reloops
-docker compose ps
-```
-
-Stop the stack with:
-
-```bash
-sh scripts/docker-stop.sh
-```
-
-or, from a local checkout with pnpm installed:
-
-```bash
+docker compose --env-file .env.docker logs -f reloops
 pnpm docker:stop
 ```
-
-The stop script stops the app, stops Supabase with its data retained, then removes the Compose container/network. Database and uploaded files live in Supabase's Docker volumes and survive app rebuilds, restarts, and normal stops. `docker compose down` by itself only stops the app container; Supabase's sibling containers continue running.
-
-Upgrade or restart:
-
-```bash
-git pull
-docker compose up -d --build --wait --wait-timeout 600
-docker compose restart reloops
-```
-
-Startup applies pending migrations. If a migration fails, startup stops and reports the error; it never automatically resets the database. Back up your database and uploads before upgrades. Use `supabase db dump` for database exports and back up the Supabase storage volume for original files; database exports alone do not contain file contents.
-
-Useful Docker settings (in `.env`):
-
-```bash
-SUPABASE_PUBLIC_URL=http://127.0.0.1:56321
-RELOOPS_DOCKER_SUPABASE_URL=http://host.docker.internal:56321
-RELOOPS_DOCKER_DB_URL=postgresql://postgres:postgres@host.docker.internal:56322/postgres?sslmode=disable
-ASSET_AI_PROVIDER=mock
-OPENAI_API_KEY=
-```
-
-Docker-specific internal URLs avoid accidentally using a host development URL inside a container. Browser requests use `SUPABASE_PUBLIC_URL`. To change the web port, set `RELOOPS_WEB_PORT` and matching `FRONTEND_URL`; changing backend ports also requires editing `supabase/config.toml` and the corresponding Docker URLs. This guide targets a local installation; remote access additionally needs public URLs, auth redirects, and HTTPS configured for that host.
 
 For an automated walkthrough of the built Docker app, including PDF review and restart persistence, see [Testing](TESTING.md#docker-walkthrough).
 
@@ -113,11 +65,7 @@ OPENAI_API_KEY=sk-...
 ASSET_AI_MODEL=gpt-4.1-mini
 ```
 
-Then run:
-
-```bash
-docker compose up -d --wait --wait-timeout 600
-```
+For the Docker stack, put these in `.env.docker` and run `pnpm docker:start` again.
 
 For manual development with Supabase already running, sync the environment and restart the asset intelligence worker:
 
@@ -140,7 +88,7 @@ To replace existing mock metadata with OpenAI analysis, use `--all` after enabli
 pnpm ai:requeue --all
 ```
 
-For a Docker-only installation, run `docker compose exec reloops node scripts/requeue-asset-intelligence.mjs --all` instead.
+For a Docker installation, run `docker compose exec reloops node scripts/requeue-asset-intelligence.mjs --all` instead (add `--env-file .env.docker` in a checkout).
 
 This reprocesses all assets, including those with existing generated metadata. You can limit it to a workspace with `--workspace=<workspace-id>`.
 
@@ -148,7 +96,7 @@ This reprocesses all assets, including those with existing generated metadata. Y
 
 ```bash
 pnpm docker:start            # full local app through Docker Compose
-pnpm docker:stop             # stop Docker Compose and local Supabase containers
+pnpm docker:stop             # stop the Docker Compose stack (data is kept)
 pnpm start                   # full local app
 pnpm dev                     # web app only
 pnpm supabase:reset          # reset local database
@@ -178,7 +126,7 @@ See [OpenClaw Reloops OSS API Skill](openclaw-reloops-api.md) for setup, support
 
 - Web: `6173`
 - Supabase API: `56321`
-- Supabase DB: `56322`
-- Supabase Studio: `56323`
-- Mail UI: `56324`
-- Edge inspector: `56328`
+- Supabase DB: `56322` (manual development only; not published by Docker)
+- Supabase Studio: `56323` (Docker: `--profile studio`)
+- Mail UI: `56324` (Docker: `--profile mail`)
+- Edge inspector: `56328` (manual development only)

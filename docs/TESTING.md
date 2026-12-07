@@ -75,19 +75,22 @@ OpenAI calls, every reviewer interaction, every file format, and upgrades from e
 
 ## Docker walkthrough
 
-Start the Docker app using the [Local Setup guide](SETUP.md), then synchronize host test credentials with the installed Supabase CLI (or `npx`):
+Start the Docker app using the [Local Setup guide](SETUP.md), then point the host test suites at it with the keys from `.env.docker`:
 
 ```bash
-pnpm setup
-pnpm sync-env
+set -a; . ./.env.docker; set +a
+printf 'SUPABASE_URL=http://127.0.0.1:56321\nSUPABASE_ANON_KEY=%s\nSUPABASE_SERVICE_ROLE_KEY=%s\n' "$ANON_KEY" "$SERVICE_ROLE_KEY" > .env
 pnpm test:runtime
-RELOOPS_TEST_URL=http://127.0.0.1:6173 RELOOPS_TEST_DOCKER=1 pnpm test:integration
+COMPOSE_ENV_FILES=.env.docker COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml \
+  RELOOPS_TEST_URL=http://127.0.0.1:6173 RELOOPS_TEST_DOCKER=1 pnpm test:integration
 ```
+
+This overwrites `.env`; keep a copy if you also use it for manual development.
 
 `RELOOPS_TEST_URL` uses the existing built app instead of starting Vite. `RELOOPS_TEST_DOCKER=1` also restarts the app container during the test and verifies PDFs, thumbnails, signed downloads, and guest share links survive. It temporarily interrupts the local app. Omit that flag to test an existing app without restarting it. Docker's CLI must be on PATH (or set `DOCKER_BINARY` to its executable).
 
 ## GitHub checks
 
-`.github/workflows/tests.yml` runs on pull requests, pushes to `main`, and manual dispatch. The web job runs the default checks and standalone browser tests. The backend job starts fresh local Supabase services, functions, and the mock worker, then runs the runtime and browser integration suites. Both jobs upload test reports; the backend job also uploads function/worker logs and stops its containers. `.github/workflows/docker.yml` separately builds and starts Docker from a fresh checkout, runs the backend suite and Docker walkthrough, and collects container logs.
+`.github/workflows/tests.yml` runs on pull requests, pushes to `main`, and manual dispatch. The web job runs the default checks and standalone browser tests. The backend job starts fresh local Supabase services, functions, and the mock worker, then runs the runtime and browser integration suites. Both jobs upload test reports; the backend job also uploads function/worker logs and stops its containers. `.github/workflows/docker.yml` separately builds the image and starts the full Compose stack from a fresh checkout, runs the backend suite and Docker walkthrough, and collects container logs. On pushes to `main` and `v*` tags it then publishes the image to GitHub Container Registry.
 
 Repository maintainers can require the `web` and `backend` jobs in branch protection. Adding the workflow does not enable that repository setting automatically.
