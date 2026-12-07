@@ -29,6 +29,7 @@ import {
   X,
   Share2,
   Download,
+  EyeOff,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -41,11 +42,13 @@ import {
   COLLECTION_SORT_OPTIONS,
   COLLECTION_VISIBLE_FIELD_OPTIONS,
   DEFAULT_COLLECTION_VISIBLE_FIELDS,
-  filterAssetsForSource,
+  collectionSelectionProjectIds,
+  collectionSelectionsUseLibrary,
+  filterAssetsForSelections,
   filterRowsBySearch,
   getCollectionRows,
   mergeCollectionDefinitionPatch,
-  getCollectionSourceLabel,
+  getCollectionSelectionsLabel,
   normalizeCollectionRecord,
   normalizeVisibleFields,
   sortCollectionRows,
@@ -54,8 +57,10 @@ import {
   type CollectionAssetRow,
   type CollectionFolderRow,
   type CollectionProjectSummary,
+  type CollectionFilter,
   type CollectionRecord,
   type CollectionVisibleField,
+  withFilterTimeZone,
 } from "@/lib/collections";
 import { downloadCollectionZip } from "@/lib/zip";
 import { Badge } from "@/components/ui/badge";
@@ -93,7 +98,7 @@ import {
   type CollectionHeaderBackgroundAssetOption,
 } from "./components/CollectionBrandHeader";
 import {
-  buildCollectionFolderSection,
+  buildCollectionSelectionSection,
   CollectionFolderSectionHeader,
   CollectionGridCard,
   CollectionListTable,
@@ -288,10 +293,15 @@ function CollectionVisibleFieldsPopover({
   visibleFields,
   onChange,
   triggerClassName,
+  cardInfoHidden = false,
+  onShowCardInfo,
 }: {
   visibleFields: CollectionVisibleField[];
   onChange: (next: CollectionVisibleField[]) => void;
   triggerClassName: string;
+  /** Grid cards with "Show Card Info" off: picked fields aren't on screen. */
+  cardInfoHidden?: boolean;
+  onShowCardInfo?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const allFieldValues = React.useMemo(
@@ -317,12 +327,21 @@ function CollectionVisibleFieldsPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className={triggerClassName}>
-          <Columns3 className="h-4 w-4" />
+        <Button
+          variant="ghost"
+          size="sm"
+          className={triggerClassName}
+          title={cardInfoHidden ? "Fields are hidden because card info is off" : undefined}
+        >
+          {cardInfoHidden ? <EyeOff className="h-4 w-4" /> : <Columns3 className="h-4 w-4" />}
           Fields
-          <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[11px]">
-            {visibleFields.length}
-          </Badge>
+          {cardInfoHidden ? (
+            <span className="ml-1 text-[11px] font-normal opacity-70">Hidden</span>
+          ) : (
+            <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[11px]">
+              {visibleFields.length}
+            </Badge>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -330,16 +349,27 @@ function CollectionVisibleFieldsPopover({
         side="bottom"
         sideOffset={10}
         avoidCollisions={false}
-        collisionPadding={0}
-        className="w-[300px] border-border/70 p-0"
+        collisionPadding={12}
+        // scrolls inside the window instead of running off the bottom
+        className="max-h-[var(--radix-popover-content-available-height)] w-[300px] overflow-y-auto border-border/70 p-0"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div>
             <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">Visible Fields</div>
             <div className="mt-1 text-xs text-muted-foreground">Choose which asset details appear on cards and in list columns.</div>
           </div>
-          <Badge variant="secondary">{visibleFields.length} shown</Badge>
+          <Badge variant="secondary">{cardInfoHidden ? `${visibleFields.length} picked` : `${visibleFields.length} shown`}</Badge>
         </div>
+        {cardInfoHidden ? (
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-100">
+            <span>Card info is off, so these fields aren't shown on cards.</span>
+            {onShowCardInfo ? (
+              <Button size="sm" variant="secondary" className="h-7 shrink-0 px-2 text-xs" onClick={onShowCardInfo}>
+                Show card info
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         <Command>
           <CommandInput placeholder="Search visible fields..." />
@@ -456,8 +486,11 @@ export default function CollectionDetailPage() {
     [peopleOptions],
   );
 
-  const updateCollection = React.useCallback(async (patch: Record<string, unknown>) => {
+  const updateCollection = React.useCallback(async (inputPatch: Record<string, unknown>) => {
     if (!collection) return;
+    const patch = Array.isArray(inputPatch.filters)
+      ? { ...inputPatch, filters: withFilterTimeZone(inputPatch.filters as CollectionFilter[]) }
+      : inputPatch;
     const previous = collection;
     const nextDefinition = mergeCollectionDefinitionPatch(collection.definition, patch);
     const optimistic = normalizeCollectionRecord({
@@ -747,7 +780,7 @@ export default function CollectionDetailPage() {
         asset.assigned_to ?? null,
         asset.uploaded_by ?? null,
         asset.updated_by ?? null,
-      ]).filter((value): value is string => Boolean(value) && !knownIds.has(value)),
+      ]).filter((value): value is string => typeof value === "string" && value.length > 0 && !knownIds.has(value)),
     ));
 
     if (userIds.length === 0) {
@@ -786,48 +819,59 @@ export default function CollectionDetailPage() {
     };
   }, [sourceAssets, workspacePeopleOptions]);
 
-  const collectionSourceType = collection?.source_type ?? null;
-  const collectionSourceProjectId = collection?.source_project_id ?? null;
-  const collectionSourceFolderId = collection?.source_folder_id ?? null;
+  const sourceSelections = React.useMemo(() => collection?.source_selections ?? [], [collection?.source_selections]);
+  // stable key: the effect below reloads only when the picked sources change
+  const sourceSelectionsKey = JSON.stringify(sourceSelections);
 
   React.useEffect(() => {
-    if (!collection || !workspaceId) return;
+    if (!collection?.id || !workspaceId) return;
+    const selections = JSON.parse(sourceSelectionsKey) as typeof sourceSelections;
 
-    if (!collectionSourceType) {
+    if (selections.length === 0) {
       setSourceAssets([]);
       setSourceFolders([]);
+      setSourceLoading(false);
       return;
     }
 
     let mounted = true;
     setSourceLoading(true);
 
+    // One request per picked project (+ the library when picked). Rows are
+    // tagged with the project they were loaded for; an asset seen twice keeps
+    // its project row (same rule as the guest share, collectionShare.ts).
     async function loadSourceAssets() {
       try {
-        let result: { data: AssetResponse | null; error: { message: string } | null };
-        if (collectionSourceType === "workspace_root" || collectionSourceType === "workspace_folder") {
-          result = await invokeEdgeFunction<AssetResponse>("asset", {
-            body: {
-              action: "list_library",
-              workspace_id: workspaceId,
-              limit: 2000,
-            },
-          });
-        } else {
-          result = await invokeEdgeFunction<AssetResponse>("asset", {
-            body: {
-              action: "list_project",
-              project_id: collectionSourceProjectId,
-            },
-          });
-        }
+        const projectIds = collectionSelectionProjectIds(selections);
+        const requests = [
+          ...projectIds.map((projectId) => ({ projectId, body: { action: "list_project", project_id: projectId } })),
+          ...(collectionSelectionsUseLibrary(selections)
+            ? [{ projectId: null, body: { action: "list_library", workspace_id: workspaceId, limit: 2000 } }]
+            : []),
+        ];
+        const results = await Promise.all(
+          requests.map((request) => invokeEdgeFunction<AssetResponse>("asset", { body: request.body })),
+        );
 
         if (!mounted) return;
-        if (result.error) throw new Error(result.error.message);
+        const failed = results.find((result) => result.error);
+        if (failed?.error) throw new Error(failed.error.message);
 
-        const payload = result.data?.data ?? {};
-        setSourceAssets(normalizeAssets(Array.isArray(payload.assets) ? payload.assets : []) as CollectionAsset[]);
-        setSourceFolders(Array.isArray(payload.folders) ? payload.folders : []);
+        const seen = new Set<string>();
+        const mergedAssets: CollectionAsset[] = [];
+        const mergedFolders: CollectionFolderRow[] = [];
+        results.forEach((result, index) => {
+          const payload = result.data?.data ?? {};
+          const assets = normalizeAssets(Array.isArray(payload.assets) ? payload.assets : []) as CollectionAsset[];
+          for (const asset of assets) {
+            if (seen.has(asset.id)) continue;
+            seen.add(asset.id);
+            mergedAssets.push({ ...asset, collection_source_project_id: requests[index].projectId });
+          }
+          if (Array.isArray(payload.folders)) mergedFolders.push(...payload.folders);
+        });
+        setSourceAssets(mergedAssets);
+        setSourceFolders(mergedFolders);
       } catch (error) {
         console.error("Failed to load collection assets", error);
         if (mounted) {
@@ -844,11 +888,15 @@ export default function CollectionDetailPage() {
     return () => {
       mounted = false;
     };
-  }, [collectionSourceFolderId, collectionSourceProjectId, collectionSourceType, workspaceId]);
+  }, [collection?.id, sourceSelectionsKey, workspaceId]);
 
   const scopedAssets = React.useMemo(
-    () => filterAssetsForSource(sourceAssets, collection?.source_type ?? null, collection?.source_folder_id ?? null, sourceFolders),
-    [collection?.source_folder_id, collection?.source_type, sourceAssets, sourceFolders],
+    () => filterAssetsForSelections(sourceAssets, sourceSelections, sourceFolders).map((asset) => {
+      // the "Project name" filter reads this (same as the guest share, collectionShare.ts)
+      const projectName = asset.collection_source_project_id ? projectsById.get(asset.collection_source_project_id)?.name : null;
+      return projectName ? { ...asset, project_name: projectName } : asset;
+    }),
+    [projectsById, sourceAssets, sourceFolders, sourceSelections],
   );
 
   const filteredRows = React.useMemo(() => {
@@ -885,14 +933,8 @@ export default function CollectionDetailPage() {
   );
 
   const sourceLabel = React.useMemo(
-    () => getCollectionSourceLabel(
-      collection?.source_type ?? null,
-      collection?.source_project_id ?? null,
-      collection?.source_folder_id ?? null,
-      projectsById,
-      foldersById,
-    ),
-    [collection?.source_folder_id, collection?.source_project_id, collection?.source_type, foldersById, projectsById],
+    () => getCollectionSelectionsLabel(sourceSelections, projectsById, foldersById),
+    [foldersById, projectsById, sourceSelections],
   );
 
   const visibleFields = React.useMemo(
@@ -908,7 +950,8 @@ export default function CollectionDetailPage() {
   const folderSections = React.useMemo(() => {
     const groupedRows = new Map<string, CollectionAssetRow[]>();
     for (const row of rows) {
-      const groupKey = row.asset.folder_id ?? "__root__";
+      // per project: loose files of two picked projects are separate sections
+      const groupKey = `${row.asset.collection_source_project_id ?? "__library__"}::${row.asset.folder_id ?? "__root__"}`;
       const existing = groupedRows.get(groupKey);
       if (existing) {
         existing.push(row);
@@ -919,12 +962,11 @@ export default function CollectionDetailPage() {
 
     return Array.from(groupedRows.entries())
       .map(([groupKey, grouped]) => {
-        const folderId = groupKey === "__root__" ? null : groupKey;
-        const section = buildCollectionFolderSection(
-          folderId,
-          collection?.source_type ?? null,
-          collection?.source_project_id ?? null,
-          collection?.source_folder_id ?? null,
+        const [projectKey, folderKey] = groupKey.split("::");
+        const section = buildCollectionSelectionSection(
+          projectKey === "__library__" ? null : projectKey,
+          folderKey === "__root__" ? null : folderKey,
+          sourceSelections,
           activeFoldersById,
           projectsById,
         );
@@ -943,11 +985,9 @@ export default function CollectionDetailPage() {
       });
   }, [
     activeFoldersById,
-    collection?.source_folder_id,
-    collection?.source_project_id,
-    collection?.source_type,
     projectsById,
     rows,
+    sourceSelections,
   ]);
   const showFolderSections = React.useMemo(() => {
     const hasNamedFolderSection = folderSections.some((section) => section.folderId !== null);
@@ -960,12 +1000,9 @@ export default function CollectionDetailPage() {
     [folderSections, groupMode, rows, showFolderSections, totalSize],
   );
   const showSectionHeaders = groupMode === "folder" && showFolderSections;
-  const missingFolder = Boolean(
-    collection?.source_type &&
-      collection.source_type.endsWith("_folder") &&
-      collection.source_folder_id &&
-      !foldersById.has(collection.source_folder_id),
-  );
+  // a picked folder was deleted (only once the workspace folders have loaded)
+  const missingFolder = foldersById.size > 0
+    && sourceSelections.some((entry) => entry.folder_id && !foldersById.has(entry.folder_id));
 
   function handleOpenAsset(row: CollectionAssetRow) {
     if (!workspaceId) return;
@@ -1080,17 +1117,9 @@ export default function CollectionDetailPage() {
               onOpenChange={setSourcePickerOpen}
               projects={projects}
               folders={folders}
-              value={{
-                sourceType: collection.source_type,
-                sourceProjectId: collection.source_project_id,
-                sourceFolderId: collection.source_folder_id,
-              }}
+              value={sourceSelections}
               onApply={(next) => {
-                void updateCollection({
-                  source_type: next.sourceType,
-                  source_project_id: next.sourceProjectId,
-                  source_folder_id: next.sourceFolderId,
-                });
+                void updateCollection({ source_selections: next });
               }}
               trigger={(
                 <Button
@@ -1102,7 +1131,7 @@ export default function CollectionDetailPage() {
                   )}
                 >
                   <FolderOpen className="h-4 w-4" />
-                  Source Folder
+                  {sourceSelections.length > 1 ? `${sourceSelections.length} Sources` : "Source Folder"}
                 </Button>
               )}
             />
@@ -1121,6 +1150,10 @@ export default function CollectionDetailPage() {
                 void updateCollection({ visible_fields: next });
               }}
               triggerClassName={toolbarButtonClass}
+              cardInfoHidden={appearanceSettings.mode !== "list" && !appearanceSettings.show_card_info}
+              onShowCardInfo={() => {
+                void handlePatchAppearance({ show_card_info: true });
+              }}
             />
 
             <CollectionFilterPopover
@@ -1145,11 +1178,12 @@ export default function CollectionDetailPage() {
                   size="sm"
                   className={cn(
                     toolbarButtonClass,
-                    groupMode === "folder" && showFolderSections && "border-white/14 bg-black/30 text-white",
+                    groupMode === "folder" && "border-white/14 bg-black/30 text-white",
                   )}
                 >
-                  <Layers3 className="h-4 w-4" />
-                  {groupMode === "folder" && showFolderSections ? "Grouped" : "No grouping"}
+                  {groupMode === "folder" ? <FolderOpen className="h-4 w-4" /> : <Layers3 className="h-4 w-4" />}
+                  {/* the chosen mode, like "Sorted by ..." (not whether sections happen to exist) */}
+                  {groupMode === "folder" ? "Grouped by Folder" : "No grouping"}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className={dropdownContentClass}>
@@ -1176,6 +1210,11 @@ export default function CollectionDetailPage() {
                     No grouping
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
+                {groupMode === "folder" && !showFolderSections && rows.length > 0 ? (
+                  <div className="max-w-[220px] px-2 pb-1.5 pt-1 text-[11px] leading-4 text-muted-foreground">
+                    Everything here is in one folder, so there's only one group.
+                  </div>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -1386,11 +1425,13 @@ export default function CollectionDetailPage() {
 
       {missingFolder ? (
         <div className="mt-5 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-          The selected source folder no longer exists. Choose a new source to restore this collection.
+          {sourceSelections.length > 1
+            ? "One of the source folders no longer exists. Open Source Folder to pick a replacement."
+            : "The selected source folder no longer exists. Choose a new source to restore this collection."}
         </div>
       ) : null}
 
-      {!collection.source_type ? (
+      {sourceSelections.length === 0 ? (
         <div className="relative min-h-[72vh] pt-6">
           <button
             type="button"
@@ -1404,7 +1445,7 @@ export default function CollectionDetailPage() {
               <div>
                 <div className="font-medium text-foreground">Start here</div>
                 <div className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Choose a source folder to pull assets for this Collection
+                  Choose one or more folders or projects to pull assets into this Collection
                 </div>
               </div>
             </div>

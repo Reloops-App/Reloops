@@ -267,7 +267,7 @@ async function getCollectionShare(req: Request, body: any) {
   const collection = await getCollection(share.subject_id);
   if (!collection) return json({ error: "Collection not found" }, { status: 404 });
 
-  const [{ rows, folders }, user, creatorProfile] = await Promise.all([
+  const [{ rows, folders, projects }, user, creatorProfile] = await Promise.all([
     resolveSharedCollectionRows(collection),
     getUser(req),
     getCreatorProfile(collection.created_by),
@@ -294,6 +294,8 @@ async function getCollectionShare(req: Request, body: any) {
       collection,
       rows: signedRows,
       folders,
+      // names of the projects the collection pulls from (folder section headings, "Project name")
+      projects,
       is_member: isMember,
       creator_profile: creatorProfile,
     },
@@ -327,8 +329,8 @@ Deno.serve(async (req) => {
     if (share.subject_type === "collection") {
       const { data: collection, error } = await admin.from("collections").select("*").eq("id", share.subject_id).maybeSingle();
       if (error || !collection) return json({ error: "Collection not found" }, { status: 404 });
-      const { rows, folders } = await resolveSharedCollectionRows(collection);
-      return json({ share, collection, rows, folders });
+      const { rows, folders, projects } = await resolveSharedCollectionRows(collection);
+      return json({ share, collection, rows, folders, projects });
     }
 
     const payload = await assetPayload(share.subject_id, req);

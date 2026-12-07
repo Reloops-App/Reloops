@@ -1,5 +1,15 @@
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { admin, requireUser, readBody, isWorkspaceMember } from "../_shared/admin.ts";
+import { normalizeShareSort } from "../../shared/shareLinkSort.ts";
+
+// The web client calls PATCH (rename, sort) and DELETE without an "action"; map the method so
+// those never fall through to "create".
+function defaultAction(method: string) {
+  if (method === "GET") return "list";
+  if (method === "PATCH" || method === "PUT") return "update";
+  if (method === "DELETE") return "delete";
+  return "create";
+}
 
 async function requireProjectMember(projectId: string, userId: string) {
   const { data: project, error } = await admin
@@ -20,7 +30,9 @@ Deno.serve(async (req) => {
   try {
     const user = await requireUser(req);
     const body = await readBody(req);
-    const action = body.action ?? (req.method === "GET" ? "list" : "create");
+    const queryId = new URL(req.url).searchParams.get("id");
+    if (queryId && !body.id) body.id = queryId;
+    const action = body.action ?? defaultAction(req.method);
     const workspaceId = body.workspace_id ?? body.workspaceId;
     if (workspaceId && !await isWorkspaceMember(String(workspaceId), user.id)) return json({ error: "Forbidden" }, { status: 403 });
 
@@ -46,10 +58,26 @@ Deno.serve(async (req) => {
       if (!id) return json({ error: "project_id required" }, { status: 400 });
       const access = await requireProjectMember(id, user.id);
       if (access.response) return access.response;
-      const { data, error } = await admin.from("projects").update({
-        name: body.name,
-        description: body.description,
-      }).eq("id", id).select("*").single();
+      const updates: Record<string, unknown> = {};
+      if (typeof body.name === "string") {
+        if (!body.name.trim()) return json({ error: "name cannot be empty" }, { status: 400 });
+        updates.name = body.name.trim();
+      }
+      if ("description" in body) updates.description = body.description ?? null;
+      if ("status" in body) {
+        if (!["active", "archived"].includes(body.status)) return json({ error: "Unknown project status" }, { status: 400 });
+        updates.status = body.status;
+      }
+      // The project page's file sort; share links show files in this order. null clears it.
+      if ("asset_sort_key" in body) {
+        const sort = normalizeShareSort(body.asset_sort_key, body.asset_sort_dir);
+        if (!sort && body.asset_sort_key !== null) return json({ error: "Unknown sort order" }, { status: 400 });
+        updates.asset_sort_key = sort?.key ?? null;
+        updates.asset_sort_dir = sort?.dir ?? null;
+      }
+      if (Object.keys(updates).length === 0) return json({ error: "No project updates provided" }, { status: 400 });
+      updates.updated_at = new Date().toISOString();
+      const { data, error } = await admin.from("projects").update(updates).eq("id", id).select("*").single();
       if (error) throw error;
       return json({ data });
     }

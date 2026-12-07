@@ -1,4 +1,5 @@
-import { Badge } from "lucide-react";
+// The UI badge, not lucide's "Badge" icon (which rendered the emoji and count inside an <svg>).
+import { Badge } from "@/components/ui/badge";
 
 export function EmojiPill({ emoji, count }: { emoji: string; count: number }) {
     return (

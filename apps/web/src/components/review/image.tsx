@@ -312,6 +312,9 @@ export type ImageAnnotatorProps = {
   commentEndpoint?: string;
   onMediaError?: () => void;
   fallbackDownloadUrl?: string | null;
+  // Share links with downloads turned off pass false: every in-viewer
+  // Download control is hidden. Defaults to true for the authed review page.
+  allowDownload?: boolean;
   profiles?: Record<string, {
     id: string;
     display_name?: string | null;
@@ -338,6 +341,7 @@ export default function ImageAnnotatorWithAnnotations({
   commentEndpoint = "comment",
   onMediaError,
   fallbackDownloadUrl,
+  allowDownload = true,
   profiles = {},
 }: ImageAnnotatorProps) {
   // Any image asset can be switched into 360° view -- no detection/heuristic,
@@ -1478,6 +1482,7 @@ export default function ImageAnnotatorWithAnnotations({
                   </>
                   )}
 
+                  {allowDownload ? (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1497,6 +1502,7 @@ export default function ImageAnnotatorWithAnnotations({
                   >
                     <Download className="h-4 w-4" />
                   </Button>
+                  ) : null}
 
                   {canShow360 && (
                     <>

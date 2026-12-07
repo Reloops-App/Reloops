@@ -409,8 +409,8 @@ function buildAssetSearchIndex(asset: Asset, foldersById: Map<string, FolderRow>
   pushSearchField(fields, "Status", assetStatusLabel(asset.status), 5);
   pushPersonSearchField(fields, "Assignee", asset.assigned_to ?? raw.assigned_to ?? raw.assignee ?? raw.assigned_user ?? raw.assigned_profile, peopleById, 9);
   pushPersonSearchField(fields, "Owner", raw.owner ?? raw.owner_id ?? raw.owner_user ?? raw.owner_profile, peopleById, 8);
-  pushPersonSearchField(fields, "Created by", asset.created_by ?? raw.created_by ?? raw.creator ?? raw.created_profile ?? raw.created_by_profile, peopleById, 8);
-  pushPersonSearchField(fields, "Uploaded by", asset.uploaded_by ?? raw.uploaded_by ?? raw.uploader ?? raw.uploaded_profile ?? raw.uploaded_by_profile, peopleById, 8);
+  pushPersonSearchField(fields, "Created by", (asset as { created_by?: unknown }).created_by ?? raw.created_by ?? raw.creator ?? raw.created_profile ?? raw.created_by_profile, peopleById, 8);
+  pushPersonSearchField(fields, "Uploaded by", (asset as { uploaded_by?: unknown }).uploaded_by ?? raw.uploaded_by ?? raw.uploader ?? raw.uploaded_profile ?? raw.uploaded_by_profile, peopleById, 8);
   pushPersonSearchField(fields, "Updated by", asset.updated_by ?? raw.updated_by ?? raw.updater ?? raw.updated_profile ?? raw.updated_by_profile, peopleById, 7);
   pushPersonSearchField(fields, "Reviewer", raw.reviewer_ids ?? raw.reviewers ?? raw.reviewerIds ?? raw.review_assignments, peopleById, 8);
   pushSearchField(fields, "Project", raw.project_name ?? raw.project ?? asset.project_id, 5);

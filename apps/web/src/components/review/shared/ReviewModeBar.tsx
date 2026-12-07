@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CodeXml, Eye, MessageSquare, PenSquare, Smartphone } from "lucide-react";
 import type { Tool } from "../annotator-utils";
@@ -34,6 +35,10 @@ type ReviewModeBarProps = {
   // hiding them outright made the tabs disappear/reappear, which read as
   // more jarring than showing them disabled ("not available right now").
   disableAnnotationTabs?: boolean;
+  // Extra controls at the right edge (after any draw tools). Only
+  // html5Banner.tsx uses it, for "Show preview controls" after they were
+  // hidden; every other caller leaves it undefined, so nothing renders.
+  rightSlot?: ReactNode;
 };
 
 export function ReviewModeBar({
@@ -49,6 +54,7 @@ export function ReviewModeBar({
   codeActive,
   onCodeClick,
   disableAnnotationTabs,
+  rightSlot,
 }: ReviewModeBarProps) {
   return (
     <div className="relative z-10 hidden shrink-0 border-b border-border dark:border-white/6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 md:block">
@@ -181,6 +187,7 @@ export function ReviewModeBar({
               </div>
             </>
           )}
+          {rightSlot}
         </div>
       </div>
     </div>

@@ -7,6 +7,7 @@ import { admin } from "../../shared/supabaseAdmin.ts";
 import { supabaseClient } from "../../shared/supabaseClient.ts";
 import { canAccessProject, isMemberOfWorkspace } from "../../shared/utils.ts";
 import { listProjectAssetIds, listProjectAssetRows, rootAssetIdOf } from "../../shared/dam.ts";
+import { normalizeShareSort, sortShareRows } from "../../shared/shareLinkSort.ts";
 import { activeWorkspaceUserIds, createNotifications, projectMemberUserIds } from "../../shared/notifications.ts";
 import { resolvePublicSupabaseUrl, toPublicStorageUrl } from "../../shared/publicStorageUrl.ts";
 
@@ -285,7 +286,7 @@ async function handleGet(req: Request, body: any) {
 
   const { data: project, error: projectError } = await admin
     .from("projects")
-    .select("id, name, workspace_id, status")
+    .select("id, name, workspace_id, status, asset_sort_key, asset_sort_dir")
     .eq("id", share.project_id)
     .maybeSingle();
 
@@ -332,7 +333,11 @@ async function handleGet(req: Request, body: any) {
     folders = allFolders.filter((folder: any) => allowedFolderIds.has(folder.id));
   }
 
-  const assetsWithCounts = await withCommentCounts(assetRows);
+  // Files in the project's last chosen sort on the project page (default: date added, newest
+  // first, as before). The grid keeps each version stack where its first row lands, and the
+  // viewer's prev/next falls back to this list, so ordering here covers both.
+  const orderedAssetRows = sortShareRows(assetRows as any[], normalizeShareSort((project as any).asset_sort_key, (project as any).asset_sort_dir));
+  const assetsWithCounts = await withCommentCounts(orderedAssetRows);
   const assets = await withDeliveryUrls(req, assetsWithCounts, share);
 
   // Being logged in only changes identity (real name/avatar instead of the

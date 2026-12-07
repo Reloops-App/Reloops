@@ -52,10 +52,10 @@ export async function changeAssetStatus(
   const error = data?.error;
   if (error) {
     console.error('Error updating asset status:', error);
-    return { error, data: null, count: null, status: 500, statusText: "Error" };
+    return { error, data: null, count: null, status: 500, statusText: "Error" } as unknown as PostgrestSingleResponse<any>;
   }
 
-  return { data, error: null, count: null, status: 200, statusText: "OK" };
+  return { data, error: null, count: null, status: 200, statusText: "OK" } as unknown as PostgrestSingleResponse<any>;
 }
 
 

@@ -18,7 +18,7 @@ import { supabase } from "@/lib/supabaseClient";
 import {
   formatDate,
   getCollectionHeaderBackgroundPreset,
-  getCollectionSourceLabel,
+  getCollectionSelectionsLabel,
   normalizeCollectionRecord,
   type CollectionFolderRow,
   type CollectionProjectSummary,
@@ -163,13 +163,7 @@ export default function CollectionsIndexPage() {
     const q = query.trim().toLowerCase();
     if (!q) return collections;
     return collections.filter((collection) => {
-      const sourceLabel = getCollectionSourceLabel(
-        collection.source_type,
-        collection.source_project_id,
-        collection.source_folder_id,
-        projectsById,
-        foldersById,
-      ).toLowerCase();
+      const sourceLabel = getCollectionSelectionsLabel(collection.source_selections, projectsById, foldersById).toLowerCase();
       return [
         collection.name,
         collection.appearance,
@@ -300,13 +294,7 @@ export default function CollectionsIndexPage() {
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {filteredCollections.map((collection) => {
             const meta = collectionMeta(collection);
-            const sourceLabel = getCollectionSourceLabel(
-              collection.source_type,
-              collection.source_project_id,
-              collection.source_folder_id,
-              projectsById,
-              foldersById,
-            );
+            const sourceLabel = getCollectionSelectionsLabel(collection.source_selections, projectsById, foldersById);
 
             return (
               <article

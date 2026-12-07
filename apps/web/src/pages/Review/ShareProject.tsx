@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { invokeEdgeFunction } from "@/api/edge";
 import { AssetCard } from "@/pages/Campaign/components/AssetCard";
-import { appendDuplicateSuffix, folderPathParts, sanitizeDownloadName } from "@/pages/Campaign/CampaignDetailsSearch";
+import { appendDuplicateSuffix, sanitizeDownloadName } from "@/pages/Campaign/CampaignDetailsSearch";
 import FolderLevelCard from "@/pages/Campaign/components/FolderLevelCard";
 import type { FolderRow } from "@/pages/Campaign/CampaignDetailsSearch";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { ShareAuthDialog } from "@/components/review/ShareAuthDialog";
 import BulkProjectActionDialog from "@/pages/Campaign/components/BulkProjectActionDialog";
 import { useGuestMoveDestination } from "./useGuestMoveDestination";
 import { downloadZipArchive } from "@/lib/downloadArchive";
+import { planFolderArchive, planProjectArchive, planSelectionArchive } from "@/lib/archivePlan";
 import { ensureFreshSupabaseSession, getSupabaseUserFromStorage } from "@/lib/supabaseAuthApi";
 import { resolveAssetDownloadUrl } from "@/lib/mediaDelivery";
 import { cn, downloadFile } from "@/lib/utils";
@@ -633,28 +634,31 @@ export default function ShareProject() {
     allowRoot: !isFolderScoped,
   });
 
+  // "Download all" follows the in-app rules (lib/archivePlan): a folder share zips just that
+  // folder (guests never see its parent folders' names), a selection share puts the picked items
+  // at the top, a project share has one top folder named after the project; current version of
+  // each stack only.
+  const downloadAllPlan = useMemo(() => {
+    if (!share?.allow_download) return null;
+    const input = { assets: share.assets ?? [], folders: share.folders ?? [], sanitize: sanitizeDownloadName, appendSuffix: appendDuplicateSuffix };
+    const hasSelection = (share.folder_ids?.length ?? 0) > 0 || (share.asset_root_ids?.length ?? 0) > 0;
+    return share.folder_id ? planFolderArchive({ folderId: share.folder_id, ...input })
+      : hasSelection ? planSelectionArchive({
+        contextName: share.project.name || "project",
+        folderIds: share.folder_ids ?? [],
+        rootIds: share.asset_root_ids ?? [],
+        ...input,
+      })
+      : planProjectArchive({ projectName: share.project.name || "project", ...input });
+  }, [share]);
+
   const downloadAllEntries = useMemo(() => {
-    if (!share?.allow_download) return [];
-
-    const projectLabel = sanitizeDownloadName(share.project.name || "project") || "project";
-    const usedPaths = new Map<string, number>();
-
-    return (share.assets ?? []).flatMap((asset) => {
+    if (!downloadAllPlan) return [];
+    return downloadAllPlan.entries.flatMap(({ asset, path }) => {
       const url = resolveAssetDownloadUrl(asset as any);
-      if (!url) return [];
-
-      const folderParts = folderPathParts(asset.folder_id ?? null, foldersById)
-        .map((part) => sanitizeDownloadName(part))
-        .filter(Boolean);
-      const fileLabel = sanitizeDownloadName(asset.title || "asset") || "asset";
-      const rawPath = [projectLabel, ...folderParts, fileLabel].join("/");
-      const key = rawPath.toLowerCase();
-      const seen = usedPaths.get(key) ?? 0;
-      usedPaths.set(key, seen + 1);
-
-      return [{ path: appendDuplicateSuffix(rawPath, seen), url }];
+      return url ? [{ path, url }] : [];
     });
-  }, [foldersById, share]);
+  }, [downloadAllPlan]);
 
   // Same counting methodology the authenticated app uses (CampaignDetails.tsx's
   // folderCounts) -- recursive across the whole subtree, assets only (not
@@ -995,7 +999,8 @@ export default function ShareProject() {
 
     setDownloadingAll(true);
     try {
-      const archiveName = `${sanitizeDownloadName(share.project.name || "project") || "project"}.zip`;
+      const projectZip = `${sanitizeDownloadName(share.project.name || "project") || "project"}.zip`;
+      const archiveName = downloadAllPlan && !downloadAllPlan.singleFile ? downloadAllPlan.archiveName : projectZip;
       await downloadZipArchive(downloadAllEntries, archiveName, { label: share.project.name || "project" });
     } finally {
       setDownloadingAll(false);

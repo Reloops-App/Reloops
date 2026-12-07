@@ -26,10 +26,9 @@ check(
 
 check(
   "collection source assets do not reload for every collection setting change",
-  detailPage.includes("collectionSourceType")
-    && detailPage.includes("collectionSourceProjectId")
-    && detailPage.includes("collectionSourceFolderId")
-    && detailPage.includes("}, [collectionSourceFolderId, collectionSourceProjectId, collectionSourceType, workspaceId]);"),
+  // Keyed on the picked sources only (a stable JSON key), not on the whole collection.
+  detailPage.includes("const sourceSelectionsKey = JSON.stringify(sourceSelections);")
+    && detailPage.includes("}, [collection?.id, sourceSelectionsKey, workspaceId]);"),
 );
 
 check(
@@ -45,9 +44,12 @@ check(
 
 check(
   "collections backend preserves source fields while merging patches",
-  collectionsFunction.includes('...("source_type" in body ? { type: body.source_type } : {})')
-    && collectionsFunction.includes('...("source_project_id" in body ? { project_id: body.source_project_id } : {})')
-    && collectionsFunction.includes('...("source_folder_id" in body ? { folder_id: body.source_folder_id } : {})'),
+  // Untouched source fields are kept; a source list or the older single-source fields replace it.
+  collectionsFunction.includes("source: mergeSource(currentSource, incomingSource, body),")
+    && collectionsFunction.includes("const merged = { ...currentSource, ...incomingSource };")
+    && collectionsFunction.includes('type: "source_type" in body ? body.source_type : incomingSource.type,')
+    && collectionsFunction.includes('project_id: "source_project_id" in body ? body.source_project_id : merged.project_id,')
+    && collectionsFunction.includes('folder_id: "source_folder_id" in body ? body.source_folder_id : merged.folder_id,'),
 );
 
 check(

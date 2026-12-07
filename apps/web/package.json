@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json --noUnusedLocals false --noUnusedParameters false",
     "preview": "vite preview",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",

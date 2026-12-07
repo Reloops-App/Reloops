@@ -26,7 +26,7 @@ import {
   type CollectionHeaderBackgroundAssetOption,
 } from "../Collections/components/CollectionBrandHeader";
 import {
-  buildCollectionFolderSection,
+  buildCollectionSelectionSection,
   CollectionFolderSectionHeader,
   CollectionGridCard,
   CollectionListTable,
@@ -43,6 +43,7 @@ type CollectionShareLink = {
   creator_profile?: CollectionCreatorProfile;
   rows: CollectionAssetRow[];
   folders: CollectionFolderRow[];
+  projects?: CollectionProjectSummary[];
   is_member?: boolean;
 };
 
@@ -92,6 +93,7 @@ export default function ShareCollection() {
           collections: normalizedCollection,
           rows: Array.isArray(payload.rows) ? payload.rows : [],
           folders: Array.isArray(payload.folders) ? payload.folders : [],
+          projects: Array.isArray(payload.projects) ? payload.projects : [],
         } as CollectionShareLink;
 
         if (normalizedShare.is_member && normalizedCollection.workspace_id) {
@@ -132,7 +134,10 @@ export default function ShareCollection() {
     () => new Map((share?.folders ?? []).map((folder) => [folder.id, folder])),
     [share?.folders],
   );
-  const projectsById = useMemo<Map<string, CollectionProjectSummary>>(() => new Map(), []);
+  const projectsById = useMemo<Map<string, CollectionProjectSummary>>(
+    () => new Map((share?.projects ?? []).map((project) => [project.id, project])),
+    [share?.projects],
+  );
   const peopleById = useMemo<Map<string, string>>(() => new Map(), []);
   const visibleFields = useMemo(
     () => normalizeVisibleFields(collection?.visible_fields ?? DEFAULT_COLLECTION_VISIBLE_FIELDS),
@@ -158,7 +163,8 @@ export default function ShareCollection() {
 
     const groupedRows = new Map<string, CollectionAssetRow[]>();
     for (const row of filteredRows) {
-      const groupKey = row.asset.folder_id ?? "__root__";
+      // per project: loose files of two picked projects are separate sections
+      const groupKey = `${row.asset.collection_source_project_id ?? "__library__"}::${row.asset.folder_id ?? "__root__"}`;
       const existing = groupedRows.get(groupKey);
       if (existing) {
         existing.push(row);
@@ -168,13 +174,12 @@ export default function ShareCollection() {
     }
 
     return Array.from(groupedRows.entries())
-      .map(([folderKey, grouped]) => {
-        const folderId = folderKey === "__root__" ? null : folderKey;
-        const section = buildCollectionFolderSection(
-          folderId,
-          collection.source_type ?? null,
-          collection.source_project_id ?? null,
-          collection.source_folder_id ?? null,
+      .map(([groupKey, grouped]) => {
+        const [projectKey, folderKey] = groupKey.split("::");
+        const section = buildCollectionSelectionSection(
+          projectKey === "__library__" ? null : projectKey,
+          folderKey === "__root__" ? null : folderKey,
+          collection.source_selections,
           foldersById,
           projectsById,
         );
@@ -199,9 +204,11 @@ export default function ShareCollection() {
   ]);
   const showFolderSections = useMemo(() => {
     const hasNamedFolderSection = folderSections.some((section) => section.folderId !== null);
-    const isRootSource = collection?.source_type === "workspace_root" || collection?.source_type === "project_root";
+    const selections = collection?.source_selections ?? [];
+    const isRootSource = selections.length > 1
+      || selections.some((entry) => entry.type === "workspace_root" || entry.type === "project_root");
     return folderSections.length > 1 || (isRootSource && hasNamedFolderSection);
-  }, [collection?.source_type, folderSections]);
+  }, [collection?.source_selections, folderSections]);
   const renderSections = useMemo(
     () => (groupMode === "folder" && showFolderSections
       ? folderSections

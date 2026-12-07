@@ -85,6 +85,8 @@ export default function ShareCollectionAsset() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [checkingIdentity, setCheckingIdentity] = useState(true);
   const [identityPromptOpen, setIdentityPromptOpen] = useState(false);
+  // A comment written before the guest said who they are: posted once they do.
+  const [pendingAnnotation, setPendingAnnotation] = useState<Annotation | null>(null);
   const [probedImageDimensions, setProbedImageDimensions] = useState<ImageDimensions | null>(null);
   const [imageProbeSettled, setImageProbeSettled] = useState(false);
 
@@ -274,15 +276,19 @@ export default function ShareCollectionAsset() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: guestIdentity.name, email: guestIdentity.email }));
   };
 
-  async function handleAddAnnotation(annotation: Annotation) {
+  // Each render's identity; a queued comment passes the identity that was just provided instead.
+  const currentIdentity = identity;
+  async function handleAddAnnotation(annotation: Annotation, queuedIdentity?: Identity | null) {
+    const identity = queuedIdentity ?? currentIdentity;
     if (!asset?.id || !token) return;
     if (!share?.allow_comments) {
       toast.error("Comments are disabled for this share link.");
       return;
     }
     if (!identity) {
+      setPendingAnnotation(annotation);
       setIdentityPromptOpen(true);
-      toast.info("Identify yourself to leave a comment.");
+      toast.info("Identify yourself to post this comment.");
       return;
     }
 
@@ -321,6 +327,13 @@ export default function ShareCollectionAsset() {
       toast.error("Failed to add comment");
     }
   }
+  useEffect(() => {
+    if (!identity || !pendingAnnotation) return;
+    const queued = pendingAnnotation;
+    setPendingAnnotation(null);
+    void handleAddAnnotation(queued, identity);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity, pendingAnnotation]);
 
   if (loading || checkingIdentity) {
     return <div className="p-6">Loading shared asset…</div>;
@@ -392,6 +405,7 @@ export default function ShareCollectionAsset() {
         <div className="w-full">
           {isVideo ? (
             <VideoPlayerWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title || asset.name}
               videoUrl={reviewAssetUrl}
               poster={asset.cover_image_url || asset.coverUrl || undefined}
@@ -400,6 +414,7 @@ export default function ShareCollectionAsset() {
             />
           ) : isPdf ? (
             <PdfAnnotatorWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title || asset.name}
               pdfUrl={reviewAssetUrl}
               annotations={playerAnnotations}
@@ -421,6 +436,7 @@ export default function ShareCollectionAsset() {
             <div className="aspect-video w-full overflow-hidden rounded-lg border bg-muted/30" />
           ) : isWebsiteScreenshot ? (
             <WebScreenshotReview
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title || asset.name}
               imageUrl={reviewAssetUrl}
               annotations={playerAnnotations}
@@ -429,6 +445,7 @@ export default function ShareCollectionAsset() {
             />
           ) : (
             <ImageAnnotatorWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               hideHeader
               title={asset.title || asset.name}
               imageUrl={reviewAssetUrl}

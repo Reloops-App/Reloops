@@ -1937,7 +1937,7 @@ function SingleCommentItem({
         </div>
 
         {/* Comment Body */}
-        <div className="break-all whitespace-pre-wrap break-words text-xs leading-relaxed text-sidebar-foreground/90 sm:text-sm">
+        <div className="[overflow-wrap:anywhere] whitespace-pre-wrap break-words text-xs leading-relaxed text-sidebar-foreground/90 sm:text-sm">
           {isEditing ? (
             <div className="space-y-2 mt-1" onClick={e => e.stopPropagation()}>
               <SimpleMentionTextareaFinal

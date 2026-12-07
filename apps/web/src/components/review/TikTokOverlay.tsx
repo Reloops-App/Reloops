@@ -1,4 +1,4 @@
-import { Heart, MessageCircle, Reply, Music2, Plus, Bookmark, Home, Users, MessageSquare, User, Search, LivePhotoIcon } from "lucide-react";
+import { Heart, MessageCircle, Reply, Music2, Plus, Bookmark, Home, Users, MessageSquare, User, Search } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { AVATAR_FALLBACK_CLASS } from "@/lib/avatar-utils";
 import { SAFE_ZONES } from "./safeZoneData";

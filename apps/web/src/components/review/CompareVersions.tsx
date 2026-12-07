@@ -127,7 +127,7 @@ export default function CompareVersions({ versions: versionsProp, allComments = 
       const showBadge = commentScope === 'all' && leftV.id !== rightV.id;
 
       const versionLabel = showBadge ? (isLeft ? "Ver A" : "Ver B") : undefined;
-      const versionColor = showBadge ? (isLeft ? "default" : "secondary") : undefined; // rudimentary color coding logic
+      const versionColor: "default" | "secondary" | undefined = showBadge ? (isLeft ? "default" : "secondary") : undefined; // rudimentary color coding logic
 
       return {
         id: c.id,

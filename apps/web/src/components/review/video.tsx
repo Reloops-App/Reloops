@@ -90,6 +90,9 @@ export type VideoPlayerProps = {
     // for them because `handleDownload` needs `asset.storage_path`.
     downloadUrl?: string | null;
     downloadName?: string | null;
+    // Share links with downloads turned off pass false: the Download buttons
+    // are hidden. Defaults to true for the authed review page.
+    allowDownload?: boolean;
     profiles?: Record<string, {
         id: string;
         display_name?: string | null;
@@ -147,6 +150,7 @@ export default function VideoPlayerWithAnnotations({
     loadingLabel = "Loading video...",
     downloadUrl,
     downloadName,
+    allowDownload = true,
     profiles = {},
 }: VideoPlayerProps) {
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -204,6 +208,9 @@ export default function VideoPlayerWithAnnotations({
     // Prefer explicit src, fall back to videoUrl
     const videoSrc = _src ?? videoUrl;
     const isVideoLoading = isPreparingSource || Boolean(videoSrc && buffering);
+    // Hidden when the share link turns downloads off, or when there is no
+    // file to download (the button used to render and do nothing).
+    const canDownload = allowDownload && Boolean(downloadUrl ?? asset?.storage_path);
     const handleDownload = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
         event.preventDefault();
@@ -694,6 +701,7 @@ export default function VideoPlayerWithAnnotations({
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                                 <div className="ml-auto flex items-center gap-1">
+                                    {canDownload ? (
                                     <Button
                                         variant="ghost"
                                         size="icon"
@@ -702,6 +710,7 @@ export default function VideoPlayerWithAnnotations({
                                     >
                                         <Download className="h-4 w-4" />
                                     </Button>
+                                    ) : null}
                                     <Button
                                         variant="ghost"
                                         size="icon"
@@ -778,6 +787,7 @@ export default function VideoPlayerWithAnnotations({
                                             </TooltipTrigger>
                                             <TooltipContent>HD</TooltipContent>
                                         </Tooltip>
+                                        {canDownload ? (
                                         <Tooltip>
                                             <TooltipTrigger asChild>
                                                 <Button
@@ -790,6 +800,7 @@ export default function VideoPlayerWithAnnotations({
                                             </TooltipTrigger>
                                             <TooltipContent>Download</TooltipContent>
                                         </Tooltip>
+                                        ) : null}
                                         <Tooltip>
                                             <TooltipTrigger asChild>
                                                 <Button

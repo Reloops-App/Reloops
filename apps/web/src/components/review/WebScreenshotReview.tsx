@@ -95,6 +95,9 @@ export type WebScreenshotReviewProps = {
   commentEndpoint?: string;
   onMediaError?: () => void;
   fallbackDownloadUrl?: string | null;
+  // Share links with downloads turned off pass false: every in-viewer
+  // Download control is hidden. Defaults to true for the authed review page.
+  allowDownload?: boolean;
   profiles?: Record<string, {
     id: string;
     display_name?: string | null;
@@ -185,6 +188,7 @@ export default function WebScreenshotReview({
   commentEndpoint = "comment",
   onMediaError,
   fallbackDownloadUrl,
+  allowDownload = true,
   profiles = {},
 }: WebScreenshotReviewProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -202,7 +206,7 @@ export default function WebScreenshotReview({
   // echo lands would silently resurrect it, since the next prop sync still
   // carries the pre-delete shape.
   const [annotationOverrides, setAnnotationOverrides] = useState<Record<string, Partial<Annotation>>>({});
-  const [annotations, setAnnotations] = useState<Annotation[]>(annotationsProp ?? []);
+  const [annotations, setAnnotations] = useState<Annotation[]>(() => normalizeAnnotationList(annotationsProp ?? []));
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(null);
   const [showAnnotations, setShowAnnotations] = useState(true);
@@ -373,7 +377,7 @@ export default function WebScreenshotReview({
     setAnnotating(isDrawMode);
   }, [isDrawMode, setAnnotating]);
 
-  const showTransientFeedback = useCallback(() => {}, []);
+  const showTransientFeedback = useCallback((_message?: string) => {}, []);
 
   const handleViewportScroll = useCallback(() => {
     const viewport = viewportRef.current;
@@ -680,6 +684,7 @@ export default function WebScreenshotReview({
                       </Tooltip>
                     </TooltipProvider>
 
+                    {allowDownload ? (
                     <Button variant="ghost" size="sm" className="h-8 shrink-0 rounded-lg px-3 text-xs" onClick={() => {
                       const storagePath = asset?.storage_path;
                       if (!storagePath) return;
@@ -688,6 +693,7 @@ export default function WebScreenshotReview({
                       <Download className="mr-2 h-4 w-4" />
                       <span className="hidden sm:inline">Download</span>
                     </Button>
+                    ) : null}
 
                     {commentsPanelOpen == null ? (
                       <Button variant="ghost" size="sm" className="hidden h-8 shrink-0 rounded-lg px-3 text-xs lg:inline-flex" onClick={() => setCommentsOpen(!commentsOpen)}>

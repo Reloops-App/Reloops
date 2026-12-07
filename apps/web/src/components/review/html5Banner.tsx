@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { CommentMutationContext } from "@/lib/shareGuestIdentity";
-import { Move, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
+import { Move, ZoomIn, ZoomOut, Maximize2, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { withMediaCorsHint } from "@/lib/mediaDelivery";
@@ -19,6 +19,8 @@ import { ReviewModeBar, type ReviewMode } from "./shared/ReviewModeBar";
 import { InlineNoteComposer } from "./shared/InlineNoteComposer";
 import { useDraggablePin } from "./shared/useDraggablePin";
 import { useMeasuredSize } from "./shared/useMeasuredSize";
+import { PreviewControls } from "./shared/PreviewControls";
+import { browserStorage, loadPreviewControlsPrefs, savePreviewControlsPrefs, type PreviewControlsPrefs } from "./shared/previewControlsPrefs";
 
 const Html5BannerCodeView = lazyRoute(() => import("@/components/review/Html5BannerCodeView"));
 
@@ -298,6 +300,17 @@ export default function Html5BannerAnnotatorWithAnnotations({
   const zoomIn = useCallback(() => setZoom((z) => Math.min(MAX_ZOOM, Number((z * 1.2).toFixed(2)))), []);
   const zoomOut = useCallback(() => setZoom((z) => Math.max(MIN_ZOOM, Number((z / 1.2).toFixed(2)))), []);
   const resetZoom = useCallback(() => setZoom(1), []);
+
+  // REQ-80: where the size/zoom controls sit (docked strip below the
+  // preview by default, or floating), remembered per browser. Hiding is
+  // session-only; "Show preview controls" in the mode bar brings them back.
+  const [controlsPrefs, setControlsPrefs] = useState<PreviewControlsPrefs>(() => loadPreviewControlsPrefs(browserStorage()));
+  const updateControlsPrefs = useCallback((next: PreviewControlsPrefs) => {
+    setControlsPrefs(next);
+    savePreviewControlsPrefs(browserStorage(), next);
+  }, []);
+  const [controlsHidden, setControlsHidden] = useState(false);
+  const previewPaneRef = useRef<HTMLDivElement | null>(null);
 
   const [presetId, setPresetId] = useState("auto");
   const selectedPreset = SIZE_PRESETS.find((p) => p.id === presetId) ?? SIZE_PRESETS[0];
@@ -649,8 +662,21 @@ export default function Html5BannerAnnotatorWithAnnotations({
           showCode
           codeActive={viewMode === "code"}
           onCodeClick={() => setViewMode(viewMode === "preview" ? "code" : "preview")}
+          rightSlot={viewMode === "preview" && controlsHidden ? (
+            <button
+              type="button"
+              onClick={() => setControlsHidden(false)}
+              title="Show preview controls"
+              aria-label="Show preview controls"
+              className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition hover:text-foreground dark:border-white/6"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              Size &amp; zoom
+            </button>
+          ) : undefined}
         />
 
+        <div ref={previewPaneRef} className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scrollContainerRef} className="relative min-h-0 flex-1 overflow-auto bg-black">
           {viewMode === "preview" && (
           <div
@@ -901,8 +927,10 @@ export default function Html5BannerAnnotatorWithAnnotations({
             </Suspense>
           )}
 
-          {viewMode === "preview" && (
-          <div className="absolute bottom-3 left-3 z-40 flex items-center gap-1 rounded-lg bg-black/60 px-2 py-1 backdrop-blur-sm">
+        </div>
+
+        {!controlsHidden && viewMode === "preview" && (
+          <PreviewControls prefs={controlsPrefs} onPrefsChange={updateControlsPrefs} onHide={() => setControlsHidden(true)} paneRef={previewPaneRef} summary={`${Math.round(zoom * 100)}%`}>
             <Select value={presetId} onValueChange={setPresetId}>
               <SelectTrigger className="h-8 w-[190px] border-white/15 bg-white/5 text-xs text-white hover:bg-white/10 focus:ring-0" data-review-ui="true">
                 <SelectValue />
@@ -934,8 +962,8 @@ export default function Html5BannerAnnotatorWithAnnotations({
             <Button variant="ghost" size="sm" onClick={resetZoom} title="Reset zoom" aria-label="Reset zoom" className="h-8 w-8 p-0 text-white hover:bg-white/10">
               <Maximize2 className="h-4 w-4" />
             </Button>
-          </div>
-          )}
+          </PreviewControls>
+        )}
         </div>
       </div>
 

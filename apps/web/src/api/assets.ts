@@ -22,7 +22,7 @@ export async function refreshAssetUntilCoverReady(assetId: string, options?: {
     const action = options?.projectId ? "list_project" : "list_library";
     const body = options?.projectId
       ? { action, project_id: options.projectId }
-      : { action, workspace_id: options.workspaceId };
+      : { action, workspace_id: options?.workspaceId };
 
     const { data, error } = await invokeEdgeFunction<any>("asset", { method: "POST", body });
     if (error) throw error;

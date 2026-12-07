@@ -8,7 +8,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Download, MoreHorizontal, Pencil, Trash } from "lucide-react";
+import { Download, MoreHorizontal, Pencil, Star, Trash } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 type FolderActionsMenuProps = {
   folderName: string;
@@ -16,6 +17,9 @@ type FolderActionsMenuProps = {
   onDelete: () => void;
   onDownload?: () => void;
   downloadLabel?: string;
+  /** When provided, shows "Add to favorites" / "Remove from favorites". */
+  onToggleFavorite?: () => void;
+  isFavorite?: boolean;
   trigger?: ReactNode;
   align?: "start" | "center" | "end";
   contentClassName?: string;
@@ -27,6 +31,8 @@ export function FolderActionsMenu({
   onDelete,
   onDownload,
   downloadLabel = "Download as ZIP",
+  onToggleFavorite,
+  isFavorite = false,
   trigger,
   align = "end",
   contentClassName,
@@ -43,6 +49,12 @@ export function FolderActionsMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className={contentClassName ?? "w-[220px]"}>
         <DropdownMenuLabel>{folderName}</DropdownMenuLabel>
+        {onToggleFavorite ? (
+          <DropdownMenuItem onClick={onToggleFavorite}>
+            <Star className={cn("mr-2 h-4 w-4", isFavorite && "fill-amber-400 text-amber-400")} />
+            {isFavorite ? "Remove from favorites" : "Add to favorites"}
+          </DropdownMenuItem>
+        ) : null}
         {onDownload ? (
           <>
             <DropdownMenuItem onClick={onDownload}>

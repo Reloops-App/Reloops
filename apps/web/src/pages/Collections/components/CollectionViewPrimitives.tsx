@@ -24,6 +24,8 @@ import {
   formatBytes,
   formatCollectionFieldValue,
   getFolderPath,
+  type CollectionSourceSelection,
+  collectionSelectionForFolder,
   humanizeCollectionKey,
   type CollectionAppearanceDefinition,
   type CollectionAssetRow,
@@ -206,6 +208,51 @@ export function buildCollectionFolderSection(
       : `Workspace Library / ${fullLabel}`,
     sortKey: (sourceFolderId ? relativePath : resolvedPath).join("/").toLowerCase(),
   };
+}
+
+/**
+ * The folder section for a group of rows (one project / library folder) when
+ * the collection pulls from a list of selections. One selection keeps the
+ * single-source labels exactly. With several, a folder is labelled from the
+ * picked folder that contains it ("Logos", "Logos / Final"), loose files of a
+ * picked project read as the project name, and ids/sort keys include the
+ * project so equal folder trees from two projects never merge.
+ */
+export function buildCollectionSelectionSection(
+  groupProjectId: string | null,
+  folderId: string | null,
+  selections: CollectionSourceSelection[],
+  foldersById: Map<string, CollectionFolderRow>,
+  projectsById: Map<string, CollectionProjectSummary>,
+): Omit<CollectionFolderSection, "rows" | "totalSize"> {
+  if (selections.length <= 1) {
+    const only = selections[0] ?? null;
+    return buildCollectionFolderSection(folderId, only?.type ?? null, only?.project_id ?? null, only?.folder_id ?? null, foldersById, projectsById);
+  }
+
+  const folders = Array.from(foldersById.values());
+  const anchor = collectionSelectionForFolder(groupProjectId, folderId, selections, folders);
+  const base = buildCollectionFolderSection(
+    folderId,
+    anchor?.type ?? (groupProjectId ? "project_root" : "workspace_root"),
+    anchor?.project_id ?? groupProjectId,
+    anchor?.folder_id ?? null,
+    foldersById,
+    projectsById,
+  );
+  const scopeName = groupProjectId ? projectsById.get(groupProjectId)?.name ?? "Project" : "Workspace Library";
+  const id = `folder:${groupProjectId ?? "library"}:${folderId ?? "root"}`;
+
+  if (!folderId) {
+    return { ...base, id, label: scopeName, pathLabel: groupProjectId ? `${scopeName} (loose files)` : "Workspace Library", sortKey: `${scopeName}`.toLowerCase() };
+  }
+
+  let label = base.label;
+  if (anchor?.folder_id && anchor.folder_id !== folderId) {
+    const anchorName = foldersById.get(anchor.folder_id)?.name ?? "Folder";
+    label = `${anchorName} / ${base.label}`;
+  }
+  return { ...base, id, label, sortKey: (base.pathLabel ?? label).toLowerCase() };
 }
 
 export function CollectionStatusBadge({ status }: { status: string | null | undefined }) {

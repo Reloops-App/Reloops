@@ -18,6 +18,7 @@ import {
   Clock,
   Settings,
   LayoutGrid,
+  Star,
 } from 'lucide-react' // TODO(DB): make sure notifications/posts exist if you use related badges
 
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
@@ -28,6 +29,13 @@ import { getSupabaseUserFromStorage } from "@/lib/supabaseAuthApi"
 import { invokeEdgeFunction } from '@/api/edge'
 import { cn } from '@/lib/utils'
 import { NotificationDrawer } from '@/components/notifications/NotificationDrawer'
+import { SidebarFavorites } from '@/components/favorites/SidebarFavorites'
+import { FavoriteStarButton } from '@/components/favorites/FavoriteStarButton'
+import { folderFavoriteMeta } from '@/hooks/useFavorites'
+
+// Favorite star inside the sidebar tree: sidebar colours, amber once starred.
+const SIDEBAR_STAR_CLASS =
+  "text-sidebar-foreground/45 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground aria-pressed:text-amber-400 aria-pressed:hover:bg-amber-400/12 focus-visible:ring-sidebar-ring focus-visible:ring-offset-0"
 import { isLikelyWebsiteScreenshot } from '@/components/review/website-review-utils'
 
 import {
@@ -257,23 +265,27 @@ function SidebarNavLink({
 
 function SidebarSectionHeader({
   label,
+  icon,
   onClick,
   actionLabel,
   onAction,
 }: {
   label: string
+  /** Optional small leading glyph (e.g. the Favorites star). */
+  icon?: React.ReactNode
   onClick?: () => void
   actionLabel?: string
   onAction?: () => void
 }) {
   const LabelElement = onClick ? 'button' : 'div'
   return (
-    <div className="mb-2 mt-6 flex h-5 items-center justify-between px-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-sidebar-foreground/38 group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
+    <div className="mb-2 mt-6 flex h-5 items-center justify-between px-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-sidebar-foreground/38 group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:opacity-0">
       <LabelElement
         type={onClick ? "button" : undefined}
-        className={cn(onClick && "hover:text-sidebar-foreground/75")}
+        className={cn(icon && "inline-flex items-center gap-1.5", onClick && "hover:text-sidebar-foreground/75")}
         onClick={onClick}
       >
+        {icon}
         {label}
       </LabelElement>
       {onAction ? (
@@ -332,6 +344,7 @@ function SidebarFolderTreeNode({
   onToggle,
   onSelect,
   activeScope = true,
+  renderTrailing,
 }: {
   folder: FolderRow
   depth: number
@@ -341,6 +354,8 @@ function SidebarFolderTreeNode({
   onToggle: (folderId: string) => void
   onSelect: (folderId: string) => void
   activeScope?: boolean
+  /** Optional row action (e.g. the favorite star), forwarded to nested folders. */
+  renderTrailing?: (folder: FolderRow) => React.ReactNode
 }) {
   const children = foldersByParent.get(folder.id) ?? []
   const expanded = expandedFolderIds.has(folder.id)
@@ -350,7 +365,7 @@ function SidebarFolderTreeNode({
     <div>
       <div
         className={cn(
-          "relative flex h-7 min-w-0 items-center gap-1 overflow-hidden rounded-md pr-2 text-[13px] transition-colors",
+          "group/tree-row relative flex h-7 min-w-0 items-center gap-1 overflow-hidden rounded-md pr-1 text-[13px] transition-colors",
           active
             ? "bg-sidebar-accent/48 font-semibold text-sidebar-foreground/88 before:absolute before:bottom-1.5 before:left-0 before:top-1.5 before:w-0.5 before:rounded-r-full before:bg-sidebar-primary/80"
             : cn(
@@ -381,6 +396,7 @@ function SidebarFolderTreeNode({
         >
           <span className="block truncate" title={folder.name}>{folder.name}</span>
         </button>
+        {renderTrailing?.(folder)}
       </div>
 
       {expanded && children.length > 0 && (
@@ -396,6 +412,7 @@ function SidebarFolderTreeNode({
               onToggle={onToggle}
               onSelect={onSelect}
               activeScope={activeScope}
+              renderTrailing={renderTrailing}
             />
           ))}
         </div>
@@ -591,7 +608,7 @@ export default function AppSidebar() {
             status: d.status
           }))
           const next = { all: mapped, recent: mapped.slice(0, 5) }
-          workspaceProjectsCache.set(workspaceId, next)
+          workspaceProjectsCache.set(workspaceId ?? "", next)
           React.startTransition(() => {
             setAllProjects(next.all)
             setRecentProjects(next.recent)
@@ -683,7 +700,7 @@ export default function AppSidebar() {
         if (error) throw error
         if (!mounted || requestSeq !== folderRequestSeqRef.current) return
         const nextFolders = Array.isArray(data?.data) ? data.data : []
-        workspaceFoldersCache.set(workspaceId, nextFolders)
+        workspaceFoldersCache.set(workspaceId ?? "", nextFolders)
         React.startTransition(() => setFolders(nextFolders))
       } catch (err) {
         if (controller.signal.aborted) return
@@ -748,7 +765,7 @@ export default function AppSidebar() {
             logoUrl: row.logo_url ?? row.logoUrl ?? row.brand_logo_url ?? row.cover_url ?? null,
           }))
           : []
-        workspaceCollectionsCache.set(workspaceId, nextCollections)
+        workspaceCollectionsCache.set(workspaceId ?? "", nextCollections)
         setCollections(nextCollections)
       } catch (err) {
         console.warn('Failed to load collections for sidebar', err)
@@ -791,7 +808,7 @@ export default function AppSidebar() {
         const payload = data?.data ?? data ?? {}
         const rows = Array.isArray(payload.assets) ? payload.assets : []
         const next = computeQuickViewCounts(rows)
-        workspaceQuickViewCountsCache.set(workspaceId, next)
+        workspaceQuickViewCountsCache.set(workspaceId ?? "", next)
         setQuickViewCounts(next)
       } catch (err) {
         console.warn('Failed to load quick view counts for sidebar', err)
@@ -1110,6 +1127,21 @@ export default function AppSidebar() {
           </SidebarGroup>
         )}
 
+        {/* FAVORITES (personal; hidden until the user stars something) */}
+        {workspaceId ? (
+          <SidebarFavorites
+            workspaceId={workspaceId}
+            header={(
+              <SidebarSectionHeader
+                label="Favorites"
+                icon={<Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />}
+                onClick={() => navigate(`${base}/projects?filter=starred`)}
+              />
+            )}
+            starredHref={`${base}/projects?filter=starred`}
+          />
+        ) : null}
+
         {/* WORK / PROJECT TREE */}
         <SidebarGroup className="pt-0">
           <SidebarSectionHeader
@@ -1171,6 +1203,16 @@ export default function AppSidebar() {
                         >
                           <span className="block truncate" title={project.name}>{project.name}</span>
                         </button>
+                        <FavoriteStarButton
+                          workspaceId={workspaceId}
+                          target={{ kind: "project", id: project.id }}
+                          meta={{ name: project.name, project_id: project.id, project_name: project.name, archived: project.status === "archived" }}
+                          visibility="reveal"
+                          size="xs"
+                          revealClassName="group-hover/project-row:opacity-100 group-focus-within/project-row:opacity-100"
+                          revealWhenStarred
+                          className={SIDEBAR_STAR_CLASS}
+                        />
                       </div>
 
                       {projectExpanded && hasProjectFolders && projectRootFolders.map((folder) => (
@@ -1184,6 +1226,18 @@ export default function AppSidebar() {
                           onToggle={toggleFolder}
                           onSelect={(folderId) => navigateToProjectFolder(project.id, folderId)}
                           activeScope={projectActive}
+                          renderTrailing={(f) => (
+                            <FavoriteStarButton
+                              workspaceId={workspaceId}
+                              target={{ kind: "folder", id: String(f.id) }}
+                              meta={folderFavoriteMeta(f, project, foldersById)}
+                              visibility="reveal"
+                              size="xs"
+                              revealClassName="group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"
+                              revealWhenStarred
+                              className={SIDEBAR_STAR_CLASS}
+                            />
+                          )}
                         />
                       ))}
                     </div>

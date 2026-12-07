@@ -21,6 +21,8 @@ export type Asset = {
   assigned_to_api_key_id?: string | null;
   comments_count?: number;
   updated_at?: string | null;
+  // normalizeAssets also sets the camelCase copy
+  updatedAt?: string | null;
   updated_by?: string | null;
   description?: string | null;
   ai_description?: string | null;

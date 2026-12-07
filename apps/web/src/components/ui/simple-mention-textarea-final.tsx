@@ -21,6 +21,7 @@ interface SimpleMentionTextareaFinalProps {
   placement?: 'top' | 'bottom';
   maxHeight?: number | string; // New prop for controlling max height
   disabled?: boolean;
+  autoFocus?: boolean;
   /**
    * When provided, use this list of mentionable people verbatim instead of
    * loading via `useMentionableUsers`. Used by the guest share flow, where

@@ -16,7 +16,7 @@ export type EdgeFunctionInvokeOptions = {
   signal?: AbortSignal
 }
 
-let refreshInFlight: Promise<ReturnType<typeof refreshSupabaseSessionViaHttp>> | null = null
+let refreshInFlight: ReturnType<typeof refreshSupabaseSessionViaHttp> | null = null
 async function refreshOnce() {
   if (!refreshInFlight) {
     refreshInFlight = refreshSupabaseSessionViaHttp().finally(() => {

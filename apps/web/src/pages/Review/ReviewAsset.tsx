@@ -1002,7 +1002,7 @@ export default function ReviewAsset() {
       });
       return {
         ...base,
-        author: profiles[c.author_user_id]?.display_name ?? c.guest_name ?? base.author,
+        author: (c.author_user_id ? profiles[c.author_user_id]?.display_name : undefined) ?? c.guest_name ?? base.author,
         isCompleted: c.status === 'completed',
         isDeleted: c.status === 'deleted',
         // authorId is now handled by normalizeAnnotation
@@ -1819,7 +1819,7 @@ export default function ReviewAsset() {
               <VideoPlayerWithAnnotations
                 title={assetDisplayName}
                 videoUrl={reviewImageUrl}
-                poster={asset?.cover_image_url}
+                poster={asset?.cover_image_url ?? undefined}
                 annotations={playerAnnotations}
                 onAddAnnotation={handleAddAnnotation}
                 projectId={projectId}

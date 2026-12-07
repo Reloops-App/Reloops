@@ -19,9 +19,11 @@ export const createProject = async (body: Partial<{ name: string, workspaceId: s
     return response;
 }
 
-export const updateProject = async (body: { id: string } & Partial<{ name: string; status: string }>): Promise<Response> => {
+export const updateProject = async (
+    body: { id: string } & Partial<{ name: string; status: string; asset_sort_key: string | null; asset_sort_dir: string | null }>,
+): Promise<Response> => {
     const safeBody = Object.fromEntries(
-        Object.entries(body).filter(([key]) => ["name", "status", "id"].includes(key))
+        Object.entries(body).filter(([key]) => ["name", "status", "id", "asset_sort_key", "asset_sort_dir"].includes(key))
     );
     const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/project`, {
         method: "PATCH",

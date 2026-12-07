@@ -196,7 +196,7 @@ export async function getFilesFromEvent(e: React.DragEvent | DragEvent): Promise
     if (dt.items && dt.items.length > 0) {
         const entryItems = Array.from(dt.items)
             .map((item) => item as DataTransferItemWithWebkitEntry)
-            .map((item) => item.webkitGetAsEntry?.())
+            .map((item) => item.webkitGetAsEntry?.() as unknown as WebkitFileSystemEntry | null | undefined)
             .filter((entry): entry is WebkitFileSystemEntry => Boolean(entry));
 
         if (entryItems.length > 0) {

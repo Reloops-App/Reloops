@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, Star } from "lucide-react";
+import { FavoriteStarButton } from "@/components/favorites/FavoriteStarButton";
+import { useFavorites } from "@/hooks/useFavorites";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -91,6 +93,10 @@ export default function ProjectCard({
 }: ProjectCardProps) {
   const created = new Date(project.created_at);
   const subtitle = workspaceLabel || project.workspace_name || "Workspace";
+  const { isFavorite, toggleFavorite } = useFavorites(workspaceId);
+  const favoriteTarget = { kind: "project" as const, id: project.id };
+  const favoriteMeta = { name: project.name, project_id: project.id, project_name: project.name, archived: project.status === "archived" };
+  const starred = isFavorite(favoriteTarget);
 
   return (
     <Card
@@ -108,6 +114,14 @@ export default function ProjectCard({
       <CardContent className="p-2.5">
         <div className="relative">
           <ProjectPreview project={project} />
+          <FavoriteStarButton
+            workspaceId={workspaceId}
+            target={favoriteTarget}
+            meta={favoriteMeta}
+            visibility="reveal"
+            size="sm"
+            className="absolute right-2 top-2 z-[2] bg-black/45 text-white/90 backdrop-blur-sm hover:bg-black/60 hover:text-white aria-pressed:text-amber-400"
+          />
         </div>
 
         <div className="relative z-[2] px-1 pt-2.5">
@@ -134,6 +148,10 @@ export default function ProjectCard({
             <DropdownMenuContent align="end" className="w-40">
               <DropdownMenuItem asChild>
                 <Link to={`/workspace/${workspaceId}/projects/${project.id}`}>Details</Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => toggleFavorite(favoriteTarget, favoriteMeta)}>
+                <Star className={cn("mr-2 h-4 w-4", starred && "fill-amber-400 text-amber-400")} />
+                {starred ? "Remove from favorites" : "Add to favorites"}
               </DropdownMenuItem>
               <DropdownMenuItem>Archive</DropdownMenuItem>
             </DropdownMenuContent>

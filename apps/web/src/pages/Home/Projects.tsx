@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { invokeEdgeFunction } from "@/api/edge";
 import { getSessionToken, supabase } from "@/lib/supabaseClient";
 import { Card, CardContent } from "@/components/ui/card";
@@ -9,7 +9,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { AlertCircle, Plus, Search, RefreshCw, FolderKanban } from "lucide-react";
+import { AlertCircle, Plus, Search, RefreshCw, FolderKanban, Star } from "lucide-react";
+import { useFavorites } from "@/hooks/useFavorites";
+
+type ProjectStatusFilter = "active" | "archived" | "all" | "starred";
 import ProjectCard from "@/components/project/ProjectCard";
 import { Project } from "@/types/interfaces";
 import { CreateProjectModal } from "@/components/project/CreateProjectModal";
@@ -24,7 +27,11 @@ const Projects: React.FC = () => {
 
     // UI state
     const [search, setSearch] = useState("");
-    const [statusFilter, setStatusFilter] = useState<"active" | "archived" | "all">("all");
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [statusFilter, setStatusFilter] = useState<ProjectStatusFilter>(
+        () => (searchParams.get("filter") === "starred" ? "starred" : "all"),
+    );
+    const { isFavorite } = useFavorites(workspaceId);
     const [sortBy] = useState<"created_desc" | "created_asc" | "name_asc">("created_desc");
     const [createOpen, setCreateOpen] = useState(false);
 
@@ -127,7 +134,8 @@ const Projects: React.FC = () => {
 
     const filtered = useMemo(() => {
         let list = [...projects];
-        if (statusFilter !== "all") list = list.filter((c) => (c.status ?? "active") === statusFilter);
+        if (statusFilter === "starred") list = list.filter((c) => isFavorite({ kind: "project", id: c.id }));
+        else if (statusFilter !== "all") list = list.filter((c) => (c.status ?? "active") === statusFilter);
         if (search.trim()) {
             const q = search.toLowerCase();
             list = list.filter((c) => c.name.toLowerCase().includes(q));
@@ -143,7 +151,22 @@ const Projects: React.FC = () => {
                 list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
         }
         return list;
-    }, [projects, search, statusFilter, sortBy]);
+    }, [projects, search, statusFilter, sortBy, isFavorite]);
+
+    // `?filter=starred` deep link (e.g. the sidebar's Favorites header).
+    useEffect(() => {
+        if (searchParams.get("filter") === "starred") setStatusFilter("starred");
+    }, [searchParams]);
+
+    const handleStatusFilterChange = (value: string) => {
+        const next = value as ProjectStatusFilter;
+        setStatusFilter(next);
+        if (next !== "starred" && searchParams.has("filter")) {
+            const params = new URLSearchParams(searchParams);
+            params.delete("filter");
+            setSearchParams(params, { replace: true });
+        }
+    };
 
     return (
         <TooltipProvider>
@@ -210,11 +233,15 @@ const Projects: React.FC = () => {
                 )}
 
                 {!loading && !error && projects.length > 0 && (
-                    <Tabs className="mt-10" value={statusFilter} onValueChange={(v) => setStatusFilter(v as "active" | "archived" | "all")}>
+                    <Tabs className="mt-10" value={statusFilter} onValueChange={handleStatusFilterChange}>
                         <TabsList>
                             <TabsTrigger value="all">All</TabsTrigger>
                             <TabsTrigger value="active">Active</TabsTrigger>
                             <TabsTrigger value="archived">Archived</TabsTrigger>
+                            <TabsTrigger value="starred">
+                                <Star className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                                Starred
+                            </TabsTrigger>
                         </TabsList>
 
                         <TabsContent value={statusFilter} className="mt-4">
@@ -226,7 +253,21 @@ const Projects: React.FC = () => {
                                 ))}
                             </div>
 
-                            {!loading && !error && filtered.length === 0 && (
+                            {!loading && !error && filtered.length === 0 && statusFilter === "starred" && !search.trim() && (
+                                <Empty>
+                                    <EmptyHeader>
+                                        <EmptyMedia variant="icon">
+                                            <Star className="h-10 w-10 text-amber-400" />
+                                        </EmptyMedia>
+                                        <EmptyTitle>No starred projects yet</EmptyTitle>
+                                        <p className="max-w-md text-sm text-muted-foreground">
+                                            Hover a project and click the star to keep it here and at the top of your sidebar. Only you see your favorites.
+                                        </p>
+                                    </EmptyHeader>
+                                </Empty>
+                            )}
+
+                            {!loading && !error && filtered.length === 0 && !(statusFilter === "starred" && !search.trim()) && (
                                 <Empty>
                                     <EmptyHeader>
                                         <EmptyMedia variant="icon">

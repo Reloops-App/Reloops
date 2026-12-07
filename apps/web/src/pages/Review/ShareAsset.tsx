@@ -424,6 +424,7 @@ export default function ShareAsset() {
                 <div className="w-full">
                     {isVideo ? (
                         <VideoPlayerWithAnnotations
+                            allowDownload={Boolean(share?.allow_download)}
                             title={asset?.title}
                             videoUrl={reviewImageUrl}
                             poster={asset?.cover_image_url ?? undefined}
@@ -432,6 +433,7 @@ export default function ShareAsset() {
                         />
                     ) : isPdf ? (
                         <PdfAnnotatorWithAnnotations
+                            allowDownload={Boolean(share?.allow_download)}
                             title={asset?.title}
                             pdfUrl={reviewImageUrl}
                             annotations={playerAnnotations}
@@ -453,13 +455,14 @@ export default function ShareAsset() {
                         <UnsupportedAssetPreview
                             title={asset?.title}
                             fileTypeLabel={designAssetLabel}
-                            downloadUrl={reviewImageUrl || null}
+                            downloadUrl={share?.allow_download ? (reviewImageUrl || null) : null}
                             downloadName={asset?.title || "asset"}
                         />
                     ) : pendingImageReviewerType ? (
                         <div className="aspect-video w-full overflow-hidden rounded-lg border bg-muted/30" />
                     ) : isWebsiteScreenshot ? (
                         <WebScreenshotReview
+                            allowDownload={Boolean(share?.allow_download)}
                             title={asset?.title}
                             imageUrl={reviewImageUrl}
                             annotations={playerAnnotations}
@@ -468,6 +471,7 @@ export default function ShareAsset() {
                         />
                     ) : (
                         <ImageAnnotatorWithAnnotations
+                            allowDownload={Boolean(share?.allow_download)}
                             hideHeader
                             title={asset?.title}
                             imageUrl={reviewImageUrl}

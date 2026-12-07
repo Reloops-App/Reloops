@@ -11,6 +11,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { FolderActionsMenu } from "@/components/folders/FolderActionsMenu";
+import { FavoriteStarButton } from "@/components/favorites/FavoriteStarButton";
+import { folderFavoriteMeta, useFavorites } from "@/hooks/useFavorites";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,7 +26,7 @@ import {
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { Upload } from "lucide-react"; // Import Upload icon directly
 import { ACCEPT, getFilesFromEvent } from "@/components/file-upload-utils";
-import { changeAssetStatus, cn } from "@/lib/utils";
+import { changeAssetStatus, cn, downloadFile } from "@/lib/utils";
 import { downloadZipArchive } from "@/lib/downloadArchive";
 import { Project } from "@/types/interfaces";
 import { getSessionToken, supabase } from "@/lib/supabaseClient";
@@ -117,6 +119,9 @@ import {
 } from "@dnd-kit/core";
 import { Badge } from "@/components/ui/badge";
 import { updateProject } from "@/api/project";
+import { planFolderArchive, planProjectArchive, planSelectionArchive, type ArchivePlan } from "@/lib/archivePlan";
+import { useSaveProjectSort } from "@/lib/useSaveProjectSort";
+import { compareText as compareAssetNames } from "@/lib/shareLinkSort";
 import { refreshAssetUntilCoverReady } from "@/api/assets";
 import { motion, AnimatePresence } from "framer-motion";
 // CSS not needed here
@@ -1041,6 +1046,7 @@ export default function CampaignDetails({
 
   const handleTriggerUpload = handleTriggerUploadFiles;
 
+
   const [localAssetSearch, setLocalAssetSearch] = useState("");
   const assetSearch = controlledAssetSearch ?? localAssetSearch;
   const setAssetSearch = onAssetSearchChange ?? setLocalAssetSearch;
@@ -1057,6 +1063,10 @@ export default function CampaignDetails({
   const [assignFilter, setAssignFilter] = useState<string>("all");
   const [sortKey, setSortKey] = useState<SortKey>("none");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  // Share links show files in the project's last chosen sort (lib/useSaveProjectSort).
+  useSaveProjectSort(initialProject.id, sortKey, sortDir);
+  // Personal favorites: the header star and "Add to favorites" in folder menus.
+  const { isFavorite, toggleFavorite } = useFavorites(workspaceId);
   const [searchScope, setSearchScope] = useState<SearchScope>("project");
   const [searchScopeTouched, setSearchScopeTouched] = useState(false);
   const [advancedFilters, setAdvancedFilters] = useState<CollectionFilter[]>([]);
@@ -1432,7 +1442,8 @@ export default function CampaignDetails({
     } else if (sortKey !== "none") {
       res.sort((a, b) => {
         const dir = sortDir === "asc" ? 1 : -1;
-        if (sortKey === "name") return dir * (a.name || "").localeCompare(b.name || "");
+        // Number-aware, like share links: IMG_9 before IMG_10 before IMG_100.
+        if (sortKey === "name") return dir * compareAssetNames(a.name || "", b.name || "");
         if (sortKey === "createdAt") {
           const at = a.createdAt ? new Date(a.createdAt).getTime() : 0;
           const bt = b.createdAt ? new Date(b.createdAt).getTime() : 0;
@@ -1463,7 +1474,7 @@ export default function CampaignDetails({
 
     return filteredAssets.filter((asset) => {
       const folderId = asset.folder_id ?? null;
-      if (!folderId) return currentFolderId === null || searchScopeFolderIds.has(folderId);
+      if (!folderId) return currentFolderId === null;
       return searchScopeFolderIds.has(folderId);
     });
   }, [currentFolderId, filteredAssets, searchQuery, searchScopeFolderIds]);
@@ -1719,47 +1730,25 @@ export default function CampaignDetails({
     return `${base}${path}`;
   }, []);
 
-  const makeArchiveEntryPath = React.useCallback((asset: Asset, options?: { relativeToFolderId?: string | null }) => {
-    const fullParts = folderPathParts(asset.folder_id ?? null, foldersById);
-    const relativeBase = options?.relativeToFolderId
-      ? folderPathParts(options.relativeToFolderId, foldersById)
-      : [];
-    const relativeParts = fullParts
-      .slice(relativeBase.length)
-      .map((part) => sanitizeDownloadName(part))
-      .filter(Boolean);
-    const fileLabel = sanitizeDownloadName(asset.name || "asset") || "asset";
-    return [...relativeParts, fileLabel].join("/");
-  }, [foldersById]);
+  // Project / folder / selection downloads share one set of rules (lib/archivePlan): one top
+  // folder named like the zip, current version of each stack only, duplicates get " (2)".
+  const archivePlanInput = () => ({
+    assets: assets.map((asset) => ({ ...asset, created_at: asset.createdAt ?? null })),
+    folders,
+    sanitize: sanitizeDownloadName,
+    appendSuffix: appendDuplicateSuffix,
+  });
 
-  const downloadAssetArchive = React.useCallback(async (
-    scopeAssets: Asset[],
-    options: { label: string; archiveName: string; relativeToFolderId?: string | null },
-  ) => {
-    const downloadable = scopeAssets
-      .map((asset) => ({ asset, url: resolveDownloadUrl(asset) }))
-      .filter((row): row is { asset: Asset; url: string } => Boolean(row.url));
-
-    if (downloadable.length === 0) {
-      toast.info(`No downloadable assets found in ${options.label}.`);
+  const downloadPlannedArchive = React.useCallback(async (plan: ArchivePlan<Asset>, label: string) => {
+    const entries = plan.entries
+      .map(({ asset, path }) => ({ path, url: resolveDownloadUrl(asset) }))
+      .filter((row): row is { path: string; url: string } => Boolean(row.url));
+    if (entries.length === 0) {
+      toast.info(`No downloadable assets found in ${label}.`);
       return;
     }
-
-    const usedPaths = new Map<string, number>();
-    const entries = downloadable.map(({ asset, url }) => {
-      const rawPath = makeArchiveEntryPath(asset, { relativeToFolderId: options.relativeToFolderId ?? null });
-      const key = rawPath.toLowerCase();
-      const seen = usedPaths.get(key) ?? 0;
-      usedPaths.set(key, seen + 1);
-
-      return {
-        path: appendDuplicateSuffix(rawPath, seen),
-        url,
-      };
-    });
-
-    await downloadZipArchive(entries, options.archiveName, { label: options.label });
-  }, [makeArchiveEntryPath, resolveDownloadUrl]);
+    await downloadZipArchive(entries, plan.archiveName, { label });
+  }, [resolveDownloadUrl]);
 
   function handleUploaded(file: {
     id: string;
@@ -2169,7 +2158,7 @@ export default function CampaignDetails({
       ...nextProject,
       assets: nextAssets,
       folders: nextFolders,
-    }));
+    }) as typeof prev);
     setAssets(nextAssets);
     setFolders((prev) => (sameFolderRows(prev, nextFolders) ? prev : nextFolders));
     setProjectFolderIds((prev) => (sameStringList(prev, nextFolderIds) ? prev : nextFolderIds));
@@ -2177,7 +2166,7 @@ export default function CampaignDetails({
       ...nextProject,
       assets: nextAssets,
       folders: nextFolders,
-    });
+    } as never);
   }
 
   async function handleCreateFolder() {
@@ -2199,7 +2188,7 @@ export default function CampaignDetails({
       if (error) throw error;
       if (!data?.data) throw new Error("No folder returned");
 
-      setFolders((prev) => [...prev, data.data]);
+      setFolders((prev) => [...prev, data.data!]);
       setProjectFolderIds((prev) => Array.from(new Set([...prev, data.data!.id])));
       window.dispatchEvent(new CustomEvent("asset-folders:changed", {
         detail: { workspaceId, projectId: project.id, folderId: data.data.id },
@@ -2317,21 +2306,14 @@ export default function CampaignDetails({
   }
 
   async function handleDownloadAllProject() {
-    const projectLabel = sanitizeDownloadName(project.name || "project") || "project";
-    await downloadAssetArchive(assets, {
-      label: project.name || "this project",
-      archiveName: `${projectLabel}.zip`,
-    });
+    await downloadPlannedArchive(
+      planProjectArchive({ projectName: project.name || "project", ...archivePlanInput() }),
+      project.name || "this project",
+    );
   }
 
   async function handleDownloadFolder(folder: FolderRow) {
-    const projectLabel = sanitizeDownloadName(project.name || "project") || "project";
-    const folderLabel = sanitizeDownloadName(folder.name) || "folder";
-    await downloadAssetArchive(assetsForFolderScope(folder.id), {
-      label: folder.name,
-      archiveName: `${projectLabel} - ${folderLabel}.zip`,
-      relativeToFolderId: folder.id,
-    });
+    await downloadPlannedArchive(planFolderArchive({ folderId: folder.id, ...archivePlanInput() }), folder.name);
   }
 
   function requestMoveToFolder(asset: Asset) {
@@ -2536,12 +2518,17 @@ export default function CampaignDetails({
   }
 
   async function handleDownloadSelection() {
-    const projectLabel = sanitizeDownloadName(project.name || "project") || "project";
-    await downloadAssetArchive(selectedDownloadAssets, {
-      label: "your selection",
-      archiveName: `${projectLabel} - selection.zip`,
-      relativeToFolderId: null,
+    const plan = planSelectionArchive({
+      contextName: currentFolder?.name || project.name || "project",
+      folderIds: selectedFolderIds,
+      rootIds: selectedRootIds,
+      ...archivePlanInput(),
     });
+    if (plan.singleFile) {
+      handleDownload(plan.singleFile);
+      return;
+    }
+    await downloadPlannedArchive(plan, "your selection");
   }
 
   async function handleDeleteSelection() {
@@ -3258,26 +3245,6 @@ export default function CampaignDetails({
     return rows;
   }, [assetsForFolderScope, selectedFolderIds]);
 
-  const selectedDownloadAssets = useMemo(() => {
-    const seen = new Set<string>();
-    const rows: Asset[] = [];
-
-    for (const rootId of selectedRootIds) {
-      for (const stackAsset of assets.filter((asset) => rootIdOf(asset) === rootId)) {
-        if (seen.has(stackAsset.id)) continue;
-        seen.add(stackAsset.id);
-        rows.push(stackAsset);
-      }
-    }
-
-    for (const folderAsset of selectedFolderAssets) {
-      if (seen.has(folderAsset.id)) continue;
-      seen.add(folderAsset.id);
-      rows.push(folderAsset);
-    }
-
-    return rows;
-  }, [assets, selectedFolderAssets, selectedRootIds]);
 
   const selectionLabel = useMemo(() => {
     if (totalSelectedCount === 0) return "0 items";
@@ -3577,14 +3544,14 @@ export default function CampaignDetails({
     toast.success("Version stack saved");
   }
 
+  // One file downloads as itself (it used to arrive wrapped in a one-file zip).
   const handleDownload = (asset: Asset) => {
-    const projectLabel = sanitizeDownloadName(project.name || "project") || "project";
-    const assetLabel = sanitizeDownloadName(asset.name || "asset") || "asset";
-
-    void downloadAssetArchive([asset], {
-      label: asset.name || "asset",
-      archiveName: `${projectLabel} - ${assetLabel}.zip`,
-    });
+    const url = resolveDownloadUrl(asset);
+    if (!url) {
+      toast.info(`No downloadable file found for ${asset.name || "this asset"}.`);
+      return;
+    }
+    void downloadFile(url, asset.name || "asset");
   };
 
   const renderDestinationFolderComposer = (
@@ -3841,6 +3808,15 @@ export default function CampaignDetails({
               <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground">
                 {currentLocationTitle}
               </h1>
+              {project?.id ? (
+                <FavoriteStarButton
+                  workspaceId={workspaceId}
+                  target={currentFolder ? { kind: "folder", id: String(currentFolder.id) } : { kind: "project", id: String(project.id) }}
+                  meta={currentFolder
+                    ? folderFavoriteMeta(currentFolder, project, foldersById, project.status === "archived")
+                    : { name: project.name, project_id: project.id, project_name: project.name, archived: project.status === "archived" }}
+                />
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"
@@ -4059,16 +4035,18 @@ export default function CampaignDetails({
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                      >
-                        <Download className="mr-2 h-4 w-4" />
-                        Download
-                        <ChevronDown className="ml-2 h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
+                    {/* Icon only (with tooltip) so the action row stays on one line. */}
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" size="sm" className="px-2.5" aria-label="Download" data-download-menu-button>
+                            <Download className="h-4 w-4" />
+                            <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">Download</TooltipContent>
+                    </Tooltip>
                     <DropdownMenuContent align="end" className="w-[280px]">
                       <DropdownMenuLabel>Export</DropdownMenuLabel>
                       <DropdownMenuItem onClick={() => void handleDownloadAllProject()}>
@@ -4086,6 +4064,8 @@ export default function CampaignDetails({
                   {currentFolder ? (
                     <FolderActionsMenu
                       folderName={currentFolder.name}
+                      isFavorite={isFavorite({ kind: "folder", id: String(currentFolder.id) })}
+                      onToggleFavorite={() => toggleFavorite({ kind: "folder", id: String(currentFolder.id) }, folderFavoriteMeta(currentFolder, project, foldersById, project.status === "archived"))}
                       onRename={() => requestRenameFolder(currentFolder)}
                       onDelete={() => requestDeleteFolder(currentFolder)}
                       trigger={(
@@ -4260,6 +4240,8 @@ export default function CampaignDetails({
                               footerActions={selectionMode ? undefined : (
                                 <FolderActionsMenu
                                   folderName={folder.name}
+                                  isFavorite={isFavorite({ kind: "folder", id: String(folder.id) })}
+                                  onToggleFavorite={() => toggleFavorite({ kind: "folder", id: String(folder.id) }, folderFavoriteMeta(folder, project, foldersById, project.status === "archived"))}
                                   onDownload={() => void handleDownloadFolder(folder)}
                                   downloadLabel="Download as ZIP"
                                   onRename={() => requestRenameFolder(folder)}
@@ -4325,7 +4307,7 @@ export default function CampaignDetails({
                                 },
                               })}
                               onDownload={handleDownload}
-                              onDelete={requestDeleteAssetById}
+                              onDelete={(asset) => requestDeleteAssetById(asset.id)}
                               onEdit={handleEditAsset}
                               onCompare={stack.length > 1 ? (asset) => navigate(projectAssetPath(asset, {
                                 assetId: asset.parent_asset_id || asset.id,
@@ -4413,6 +4395,8 @@ export default function CampaignDetails({
                             footerActions={selectionMode ? undefined : (
                               <FolderActionsMenu
                                 folderName={folder.name}
+                                isFavorite={isFavorite({ kind: "folder", id: String(folder.id) })}
+                                onToggleFavorite={() => toggleFavorite({ kind: "folder", id: String(folder.id) }, folderFavoriteMeta(folder, project, foldersById, project.status === "archived"))}
                                 onDownload={() => void handleDownloadFolder(folder)}
                                 downloadLabel="Download as ZIP"
                                 onRename={() => requestRenameFolder(folder)}
@@ -4529,11 +4513,14 @@ export default function CampaignDetails({
               })}
               onDownloadClick={handleDownload}
               onDownloadAssets={(rows, label) => {
-                const projectLabel = sanitizeDownloadName(project.name || "project") || "project";
-                void downloadAssetArchive(rows, {
-                  label,
-                  archiveName: `${projectLabel} - ${sanitizeDownloadName(label)}.zip`,
+                const plan = planSelectionArchive({
+                  contextName: label,
+                  folderIds: [],
+                  rootIds: [...new Set(rows.map((row) => rootIdOf(row)))],
+                  ...archivePlanInput(),
                 });
+                if (plan.singleFile) handleDownload(plan.singleFile);
+                else void downloadPlannedArchive(plan, label);
               }}
             />
           </TabsContent>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+
+// pdfjs-dist is react-pdf's own dependency (not a direct one), so take its document type from react-pdf.
+type PDFDocumentProxy = Parameters<NonNullable<React.ComponentProps<typeof Document>["onLoadSuccess"]>>[0];
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -79,6 +81,9 @@ type PdfAnnotatorProps = {
   commentEndpoint?: string;
   onMediaError?: () => void;
   fallbackDownloadUrl?: string | null;
+  // Share links with downloads turned off pass false: every in-viewer
+  // Download control is hidden. Defaults to true for the authed review page.
+  allowDownload?: boolean;
   profiles?: Record<string, ReviewProfile>;
 };
 
@@ -393,6 +398,7 @@ export default function PdfAnnotatorWithAnnotations({
   commentEndpoint = "comment",
   onMediaError,
   fallbackDownloadUrl,
+  allowDownload = true,
   profiles = {},
 }: PdfAnnotatorProps) {
   const viewerRef = useRef<HTMLDivElement | null>(null);
@@ -971,6 +977,7 @@ export default function PdfAnnotatorWithAnnotations({
                     <span className="text-muted-foreground">{showAnnotations ? "Hide" : "Show"}</span>
                   </div>
 
+                  {allowDownload ? (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -986,6 +993,7 @@ export default function PdfAnnotatorWithAnnotations({
                       <TooltipContent>Download PDF</TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
+                  ) : null}
                 </div>
               </div>
 

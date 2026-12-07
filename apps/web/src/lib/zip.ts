@@ -29,7 +29,7 @@ export async function downloadCollectionZip(
     const proxy = import.meta.env.VITE_ASSET_PUBLIC_BASE_URL || "";
     const base = proxy.endsWith("/") ? proxy.slice(0, -1) : proxy;
     const path = asset.storage_path
-      ? (asset.storage_path.startsWith("/") ? asset.storage_path : `/${asset.storage_path}`)
+      ? (String(asset.storage_path).startsWith("/") ? String(asset.storage_path) : `/${asset.storage_path}`)
       : asset.url;
     
     if (!path) continue;

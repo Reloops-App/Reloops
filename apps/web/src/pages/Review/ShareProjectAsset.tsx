@@ -129,6 +129,8 @@ export default function ShareProjectAsset() {
   const [identity, setIdentity] = useState<ShareIdentity | null>(null);
   const [checkingIdentity, setCheckingIdentity] = useState(true);
   const [identityPromptOpen, setIdentityPromptOpen] = useState(false);
+  // A comment written before the guest said who they are: posted once they do.
+  const [pendingAnnotation, setPendingAnnotation] = useState<Annotation | null>(null);
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [passwordInput, setPasswordInput] = useState("");
   const [passwordSubmitError, setPasswordSubmitError] = useState<string | null>(null);
@@ -426,11 +428,15 @@ export default function ShareProjectAsset() {
     saveShareGuestIdentity(nextIdentity);
   };
 
-  async function handleAddAnnotation(annotation: Annotation) {
+  // Each render's identity; a queued comment passes the identity that was just provided instead.
+  const currentIdentity = identity;
+  async function handleAddAnnotation(annotation: Annotation, queuedIdentity?: ShareIdentity | null) {
+    const identity = queuedIdentity ?? currentIdentity;
     if (!asset?.id || !token) return;
     if (!identity) {
+      setPendingAnnotation(annotation);
       setIdentityPromptOpen(true);
-      toast.info("Identify yourself to leave a comment.");
+      toast.info("Identify yourself to post this comment.");
       return;
     }
 
@@ -476,6 +482,13 @@ export default function ShareProjectAsset() {
       toast.error("Failed to add comment");
     }
   }
+  useEffect(() => {
+    if (!identity || !pendingAnnotation) return;
+    const queued = pendingAnnotation;
+    setPendingAnnotation(null);
+    void handleAddAnnotation(queued, identity);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity, pendingAnnotation]);
 
   async function handleStatusChange(status: "needs_review" | "in_review" | "approved") {
     if (!asset?.id || !token) return;
@@ -688,6 +701,7 @@ export default function ShareProjectAsset() {
         <div className="min-h-0 min-w-0 w-full overflow-hidden">
           {isVideo ? (
             <VideoPlayerWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title ?? undefined}
               videoUrl={reviewAssetUrl}
               annotations={viewerAnnotations}
@@ -701,6 +715,7 @@ export default function ShareProjectAsset() {
             />
           ) : isAudio ? (
             <AudioReview
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title ?? undefined}
               audioUrl={reviewAssetUrl}
               annotations={viewerAnnotations}
@@ -716,6 +731,7 @@ export default function ShareProjectAsset() {
             />
           ) : isPdf ? (
             <PdfAnnotatorWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title ?? undefined}
               pdfUrl={reviewAssetUrl}
               annotations={viewerAnnotations}
@@ -774,7 +790,7 @@ export default function ShareProjectAsset() {
                 customPreview={
                   <TextFileView fileUrl={reviewAssetUrl} title={asset.title ?? undefined} lang={textFilePreviewInfo.lang} className="h-full w-full" />
                 }
-                downloadUrl={reviewAssetUrl || null}
+                downloadUrl={share?.allow_download ? (reviewAssetUrl || null) : null}
                 fallbackDownloadUrl={reviewMedia.fallbackUrl}
                 downloadName={asset.title || "asset"}
                 annotations={viewerAnnotations}
@@ -797,12 +813,12 @@ export default function ShareProjectAsset() {
                   title={asset?.title}
                   coverUrl={asset?.cover_image_url ?? null}
                   failed={rawPreviewGaveUp}
-                  downloadUrl={reviewAssetUrl || null}
+                  downloadUrl={share?.allow_download ? (reviewAssetUrl || null) : null}
                   fallbackDownloadUrl={reviewMedia.fallbackUrl}
                   downloadName={asset?.title}
                 />
               ) : undefined}
-              downloadUrl={reviewAssetUrl || null}
+              downloadUrl={share?.allow_download ? (reviewAssetUrl || null) : null}
               fallbackDownloadUrl={reviewMedia.fallbackUrl}
               downloadName={asset.title || "asset"}
               annotations={viewerAnnotations}
@@ -818,6 +834,7 @@ export default function ShareProjectAsset() {
             <div className="aspect-video w-full overflow-hidden rounded-lg border bg-muted/30" />
           ) : isWebsiteScreenshot ? (
             <WebScreenshotReview
+              allowDownload={Boolean(share?.allow_download)}
               title={asset.title ?? undefined}
               imageUrl={reviewAssetUrl}
               annotations={viewerAnnotations}
@@ -832,6 +849,7 @@ export default function ShareProjectAsset() {
             />
           ) : (
             <ImageAnnotatorWithAnnotations
+              allowDownload={Boolean(share?.allow_download)}
               hideHeader
               title={asset.title ?? undefined}
               imageUrl={reviewAssetUrl}

@@ -87,6 +87,9 @@ export type AudioReviewProps = {
   commentEndpoint?: string;
   onMediaError?: () => void;
   fallbackDownloadUrl?: string | null;
+  // Share links with downloads turned off pass false: every in-viewer
+  // Download control is hidden. Defaults to true for the authed review page.
+  allowDownload?: boolean;
   profiles?: Record<string, {
     id: string;
     display_name?: string | null;
@@ -142,6 +145,7 @@ export default function AudioReview({
   commentEndpoint = "comment",
   onMediaError,
   fallbackDownloadUrl,
+  allowDownload = true,
   profiles = {},
 }: AudioReviewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -489,7 +493,7 @@ export default function AudioReview({
             {playbackError ? (
               <div className="relative z-10 mx-5 mb-2 flex shrink-0 items-start gap-2 rounded-md border border-destructive/40 bg-destructive/15 px-3 py-2 text-sm text-destructive-foreground">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>Audio playback failed. Download the file to listen locally.</span>
+                <span>{allowDownload ? "Audio playback failed. Download the file to listen locally." : "Audio playback failed."}</span>
               </div>
             ) : null}
 
@@ -722,6 +726,7 @@ export default function AudioReview({
                 </DropdownMenuContent>
               </DropdownMenu>
 
+              {allowDownload ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -731,6 +736,7 @@ export default function AudioReview({
               >
                 <Download className="h-5 w-5" />
               </Button>
+              ) : null}
             </div>
           </div>
         </main>

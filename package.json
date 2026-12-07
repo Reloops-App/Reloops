@@ -25,7 +25,7 @@
     "test": "pnpm typecheck && pnpm test:coverage && pnpm test:contracts && pnpm build",
     "test:unit": "pnpm --filter @reloops/web test:unit",
     "test:coverage": "pnpm --filter @reloops/web test:coverage",
-    "test:contracts": "node --experimental-strip-types --test scripts/project-guest-portal.spec.mjs scripts/private-asset-urls.spec.mjs scripts/docker-runtime.spec.mjs && node scripts/smoke-test.mjs && node scripts/collections-ui-regression.mjs",
+    "test:contracts": "node --experimental-strip-types --test scripts/project-guest-portal.spec.mjs scripts/private-asset-urls.spec.mjs scripts/docker-runtime.spec.mjs supabase/tests/favorites.test.ts supabase/tests/cloudSync.test.ts supabase/tests/collectionSelections.test.ts && node scripts/smoke-test.mjs && node scripts/collections-ui-regression.mjs",
     "test:browser": "playwright test",
     "test:integration": "RELOOPS_TEST_INTEGRATION=1 playwright test",
     "test:runtime": "node scripts/runtime-smoke.mjs",

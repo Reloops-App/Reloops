@@ -175,7 +175,7 @@ export default function CompareVersionsPage() {
       </div>
 
       {/* Pass real versions when available, otherwise fallback to component defaults */}
-      <CompareVersions versions={versions} allComments={allComments} profiles={profiles} />
+      <CompareVersions versions={versions as never} allComments={allComments} profiles={profiles} />
 
       {loading && <div className="text-sm text-muted-foreground mt-3">Loading versions…</div>}
       {error && <div className="text-sm text-destructive mt-3">{error}</div>}

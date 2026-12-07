@@ -1,9 +1,15 @@
 import { admin } from "./supabaseAdmin.ts";
 import { listProjectAssetRows, rootAssetIdOf } from "./dam.ts";
+import {
+  type CollectionSourceSelection,
+  collectionSelectionProjectIds,
+  collectionSelectionsUseLibrary,
+  filterAssetsForSelections,
+  normalizeCollectionSourceSelections,
+} from "./collectionSelections.ts";
 
 type JsonRecord = Record<string, unknown>;
 
-type CollectionSourceType = string | null;
 type CollectionFilterField = string;
 type CollectionFilterOperator = string;
 type CollectionSortKey = string;
@@ -64,9 +70,7 @@ export type CollectionShareRow = {
 };
 
 type CollectionShareSource = {
-  sourceType: CollectionSourceType;
-  sourceProjectId: string | null;
-  sourceFolderId: string | null;
+  selections: CollectionSourceSelection[];
   filters: CollectionShareFilter[];
   sortKey: CollectionSortKey;
   sortDir: CollectionSortDir;
@@ -128,36 +132,78 @@ function normalizeForCompare(value: unknown) {
   return String(value).trim().toLowerCase();
 }
 
-function getDayBounds(value: unknown) {
-  const timestamp = toDateMs(value);
-  if (timestamp === null) return null;
-  const date = new Date(timestamp);
-  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+// Day boundaries in the collection owner's time zone (saved on each date
+// filter as `time_zone` by the app), so a share link shows what the owner sees
+// even though this runs in UTC. Without a valid zone: the runtime's local time.
+function zoneOffsetMs(timeZone: string, at: number) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(at));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - Math.floor(at / 1000) * 1000;
+}
+
+function zonedMidnight(year: number, monthIndex: number, day: number, timeZone: string | null) {
+  if (!timeZone) return new Date(year, monthIndex, day).getTime();
+  const guess = Date.UTC(year, monthIndex, day);
+  const first = guess - zoneOffsetMs(timeZone, guess);
+  return guess - zoneOffsetMs(timeZone, first);
+}
+
+function zonedDate(at: number, timeZone: string | null) {
+  if (!timeZone) {
+    const date = new Date(at);
+    return { year: date.getFullYear(), monthIndex: date.getMonth(), day: date.getDate() };
+  }
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(at));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return { year: get("year"), monthIndex: get("month") - 1, day: get("day") };
+}
+
+function filterTimeZone(filter: CollectionShareFilter): string | null {
+  const zone = typeof filter.time_zone === "string" ? filter.time_zone : null;
+  if (!zone) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
+}
+
+function getDayBounds(value: unknown, timeZone: string | null = null) {
+  // a picked day ("2026-11-12") is that calendar day, not UTC midnight
+  const dayOnly = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
+  let ymd: { year: number; monthIndex: number; day: number };
+  if (dayOnly) {
+    ymd = { year: Number(dayOnly[1]), monthIndex: Number(dayOnly[2]) - 1, day: Number(dayOnly[3]) };
+  } else {
+    const timestamp = toDateMs(value);
+    if (timestamp === null) return null;
+    ymd = zonedDate(timestamp, timeZone);
+  }
   return {
-    start,
-    end: start + 24 * 60 * 60 * 1000,
+    start: zonedMidnight(ymd.year, ymd.monthIndex, ymd.day, timeZone),
+    end: zonedMidnight(ymd.year, ymd.monthIndex, ymd.day + 1, timeZone),
   };
 }
 
-function getRelativeDayBounds(operator: CollectionFilterOperator) {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const oneDay = 24 * 60 * 60 * 1000;
+function getRelativeDayBounds(operator: CollectionFilterOperator, timeZone: string | null = null) {
+  const { year, monthIndex, day } = zonedDate(Date.now(), timeZone);
+  const at = (d: number, m = monthIndex) => zonedMidnight(year, m, d, timeZone);
 
   switch (operator) {
     case "today":
-      return { start: todayStart, end: todayStart + oneDay };
+      return { start: at(day), end: at(day + 1) };
     case "yesterday":
-      return { start: todayStart - oneDay, end: todayStart };
+      return { start: at(day - 1), end: at(day) };
     case "last_7_days":
-      return { start: todayStart - 6 * oneDay, end: todayStart + oneDay };
+      return { start: at(day - 6), end: at(day + 1) };
     case "last_30_days":
-      return { start: todayStart - 29 * oneDay, end: todayStart + oneDay };
-    case "this_month": {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
-      return { start, end };
-    }
+      return { start: at(day - 29), end: at(day + 1) };
+    case "this_month":
+      return { start: at(1), end: at(1, monthIndex + 1) };
     default:
       return null;
   }
@@ -168,6 +214,8 @@ function mimeKind(type?: string | null) {
   const [major, minor] = type.split("/");
   if (!major) return "other";
   if (minor === "pdf") return "pdf";
+  // same as the app (assetUtils.mimeKind): HTML5 banners are their own kind
+  if (major === "text" && minor === "html") return "html5";
   return major;
 }
 
@@ -224,6 +272,9 @@ function normalizeAsset(row: JsonRecord, commentCount: number): CollectionShareA
     workspace_id: normalizeOptionalId(row.workspace_id),
     project_id: normalizeOptionalId(row.project_id),
     folder_id: normalizeOptionalId(row.folder_id),
+    // which source project this row was loaded for (null = workspace library)
+    collection_source_project_id: normalizeOptionalId(row.collection_source_project_id),
+    project_name: typeof row.project_name === "string" ? row.project_name : null,
     parent_asset_id: normalizeOptionalId(row.parent_asset_id),
     version_no: typeof row.version_no === "number" ? row.version_no : toNumber(row.version_no),
     size_bytes: toNumber(row.size_bytes),
@@ -370,6 +421,8 @@ function getCollectionAssetValue(row: CollectionShareRow, field: CollectionFilte
       if (!width || !height) return "";
       return `${width} × ${height}`;
     }
+    case "project_name":
+      return raw.project_name ?? asset.project_name ?? "";
     case "project":
     case "project_id":
       return asset.project_id ?? null;
@@ -448,6 +501,33 @@ function matchesCollectionFilter(row: CollectionShareRow, filter: CollectionShar
     return !(current === null || current === undefined || String(current).trim() === "" || current === "none");
   }
 
+  // Dates first: "is" (equals) / before / after compare by calendar day, so
+  // they must not fall into the generic equals below (a full timestamp never
+  // equals "2026-11-12").
+  if (filterKind === "date") {
+    const currentDate = toDateMs(current);
+    if (currentDate === null) return false;
+
+    const timeZone = filterTimeZone(filter);
+    const relativeDay = getRelativeDayBounds(filter.operator, timeZone);
+    if (relativeDay) {
+      return currentDate >= relativeDay.start && currentDate < relativeDay.end;
+    }
+
+    const targetDay = getDayBounds(filter.value, timeZone);
+    if (!targetDay) return false;
+
+    if (filter.operator === "equals") {
+      return currentDate >= targetDay.start && currentDate < targetDay.end;
+    }
+    if (filter.operator === "before") {
+      return currentDate < targetDay.start;
+    }
+    if (filter.operator === "after") {
+      return currentDate >= targetDay.end;
+    }
+  }
+
   if (filter.operator === "contains") {
     return String(current ?? "").toLowerCase().includes(String(filter.value ?? "").toLowerCase().trim());
   }
@@ -463,29 +543,6 @@ function matchesCollectionFilter(row: CollectionShareRow, filter: CollectionShar
     const haystack = asArray(filter.value).map(normalizeForCompare);
     const matched = haystack.includes(normalizeForCompare(current));
     return filter.operator === "in" ? matched : !matched;
-  }
-
-  if (filterKind === "date") {
-    const currentDate = toDateMs(current);
-    if (currentDate === null) return false;
-
-    const relativeDay = getRelativeDayBounds(filter.operator);
-    if (relativeDay) {
-      return currentDate >= relativeDay.start && currentDate < relativeDay.end;
-    }
-
-    const targetDay = getDayBounds(filter.value);
-    if (!targetDay) return false;
-
-    if (filter.operator === "equals") {
-      return currentDate >= targetDay.start && currentDate < targetDay.end;
-    }
-    if (filter.operator === "before") {
-      return currentDate < targetDay.start;
-    }
-    if (filter.operator === "after") {
-      return currentDate >= targetDay.end;
-    }
   }
 
   const leftNumber = toNumber(current);
@@ -542,41 +599,6 @@ function sortCollectionRows(rows: CollectionShareRow[], sortKey: CollectionSortK
   });
 }
 
-function collectFolderIds(folderId: string, folders: CollectionShareFolderRow[]) {
-  const ids = new Set<string>();
-  const queue = [folderId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    if (ids.has(currentId)) continue;
-    ids.add(currentId);
-
-    for (const folder of folders) {
-      if ((folder.parent_folder_id ?? null) === currentId) {
-        queue.push(folder.id);
-      }
-    }
-  }
-
-  return ids;
-}
-
-function filterAssetsForSource(
-  assets: CollectionShareAsset[],
-  sourceType: CollectionSourceType,
-  sourceFolderId: string | null,
-  folders: CollectionShareFolderRow[],
-) {
-  if (!sourceFolderId || (sourceType !== "workspace_folder" && sourceType !== "project_folder")) {
-    return assets;
-  }
-  const allowedIds = collectFolderIds(sourceFolderId, folders);
-  return assets.filter((asset) => {
-    const folderId = asset.folder_id ?? null;
-    return Boolean(folderId && allowedIds.has(folderId));
-  });
-}
-
 function getCollectionSource(collection: JsonRecord): CollectionShareSource {
   const definition = isRecord(collection.definition) ? collection.definition : {};
   const source = isRecord(definition.source) ? definition.source : {};
@@ -584,9 +606,11 @@ function getCollectionSource(collection: JsonRecord): CollectionShareSource {
   const sortRecord = isRecord(definition.sort) ? definition.sort : {};
 
   return {
-    sourceType: normalizeText(source.type ?? collection.source_type) || null,
-    sourceProjectId: normalizeOptionalId(source.project_id ?? source.projectId ?? collection.source_project_id),
-    sourceFolderId: normalizeOptionalId(source.folder_id ?? source.folderId ?? collection.source_folder_id),
+    selections: normalizeCollectionSourceSelections(
+      isRecord(definition.source)
+        ? source
+        : { type: collection.source_type, project_id: collection.source_project_id, folder_id: collection.source_folder_id },
+    ),
     filters: Array.isArray(filtersRecord.items)
       ? filtersRecord.items.filter((entry): entry is CollectionShareFilter => isRecord(entry) && typeof entry.field === "string" && typeof entry.operator === "string")
       : Array.isArray(collection.filters)
@@ -657,49 +681,79 @@ async function listWorkspaceAssets(workspaceId: string) {
   return (data ?? []) as JsonRecord[];
 }
 
+async function loadProjectNames(projectIds: string[]) {
+  if (projectIds.length === 0) return [] as Array<{ id: string; name: string }>;
+  const { data, error } = await admin.from("projects").select("id, name").in("id", projectIds);
+  if (error) throw error;
+  return ((data ?? []) as JsonRecord[]).map((row) => ({ id: String(row.id), name: String(row.name ?? "Project") }));
+}
+
+/**
+ * What a collection share shows. The source is a list of selections (projects,
+ * project folders, the library, library folders), unioned. Each project is
+ * loaded on its own (listProjectAssetRows keeps linked assets and per-project
+ * folder placement) and its rows are tagged with the project they were loaded
+ * for; the library is loaded only when a selection needs it. An asset seen in
+ * both keeps its project row.
+ */
 export async function resolveSharedCollectionRows(collection: JsonRecord): Promise<{
   rows: CollectionShareRow[];
   folders: CollectionShareFolderRow[];
+  projects: Array<{ id: string; name: string }>;
 }> {
   const workspaceId = normalizeOptionalId(collection.workspace_id);
   if (!workspaceId) {
-    return { rows: [], folders: [] };
+    return { rows: [], folders: [], projects: [] };
   }
 
   const source = getCollectionSource(collection);
-  if (!source.sourceType) {
-    return { rows: [], folders: [] };
+  if (source.selections.length === 0) {
+    return { rows: [], folders: [], projects: [] };
   }
-  let rawAssets: JsonRecord[] = [];
-  let folders: CollectionShareFolderRow[] = [];
+  const projectIds = collectionSelectionProjectIds(source.selections);
+  const useLibrary = collectionSelectionsUseLibrary(source.selections);
 
-  if (source.sourceType === "project_root" || source.sourceType === "project_folder") {
-    if (!source.sourceProjectId) {
-      return { rows: [], folders: [] };
+  const [projectGroups, libraryGroup, projects] = await Promise.all([
+    Promise.all(projectIds.map(async (projectId) => {
+      const [projectAssets, projectFolders] = await Promise.all([
+        listProjectAssetRows(projectId),
+        loadProjectFolders(projectId),
+      ]);
+      const rows = normalizeScopedAssetFolders(projectAssets as JsonRecord[], projectFolders)
+        .map((row): JsonRecord => ({ ...row, collection_source_project_id: projectId }));
+      return { rows, folders: projectFolders };
+    })),
+    useLibrary
+      ? Promise.all([listWorkspaceAssets(workspaceId), loadLibraryFolders(workspaceId)]).then(([workspaceAssets, libraryFolders]) => ({
+        rows: normalizeScopedAssetFolders(workspaceAssets, libraryFolders).map((row): JsonRecord => ({ ...row, collection_source_project_id: null })),
+        folders: libraryFolders,
+      }))
+      : Promise.resolve(null),
+    loadProjectNames(projectIds),
+  ]);
+
+  const projectNameById = new Map(projects.map((project) => [project.id, project.name]));
+  const rawAssets: JsonRecord[] = [];
+  const seenAssetIds = new Set<string>();
+  for (const group of [...projectGroups, ...(libraryGroup ? [libraryGroup] : [])]) {
+    for (const row of group.rows) {
+      const id = String(row.id ?? "");
+      if (!id || seenAssetIds.has(id)) continue;
+      seenAssetIds.add(id);
+      const sourceProjectId = row.collection_source_project_id ? String(row.collection_source_project_id) : null;
+      rawAssets.push(sourceProjectId ? { ...row, project_name: projectNameById.get(sourceProjectId) ?? null } : row);
     }
-    const [projectAssets, projectFolders] = await Promise.all([
-      listProjectAssetRows(source.sourceProjectId),
-      loadProjectFolders(source.sourceProjectId),
-    ]);
-    rawAssets = normalizeScopedAssetFolders(projectAssets as JsonRecord[], projectFolders);
-    folders = projectFolders;
-  } else {
-    const [workspaceAssets, libraryFolders] = await Promise.all([
-      listWorkspaceAssets(workspaceId),
-      loadLibraryFolders(workspaceId),
-    ]);
-    rawAssets = normalizeScopedAssetFolders(workspaceAssets, libraryFolders);
-    folders = libraryFolders;
   }
+  const folders = [...projectGroups.flatMap((group) => group.folders), ...(libraryGroup?.folders ?? [])];
 
   const commentCounts = await computeCommentCounts(rawAssets.map((asset) => String(asset.id ?? "")).filter(Boolean));
   const normalizedAssets = rawAssets.map((asset) => normalizeAsset(asset, commentCounts.get(String(asset.id ?? "")) ?? 0));
-  const scopedAssets = filterAssetsForSource(normalizedAssets, source.sourceType, source.sourceFolderId, folders);
+  const scopedAssets = filterAssetsForSelections(normalizedAssets, source.selections, folders);
   const baseRows = getCollectionRows(scopedAssets);
   const filteredRows = applyCollectionFilters(baseRows, source.filters);
   const rows = sortCollectionRows(filteredRows, source.sortKey, source.sortDir);
 
-  return { rows, folders };
+  return { rows, folders, projects };
 }
 
 export async function isAssetVisibleInSharedCollection(collection: JsonRecord, assetId: string): Promise<boolean> {

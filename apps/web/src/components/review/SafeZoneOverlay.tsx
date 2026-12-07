@@ -1,4 +1,5 @@
 import { SAFE_ZONES, type SafeZoneAspectRatio } from "./safeZoneData";
+export type { SafeZoneAspectRatio };
 
 interface SafeZoneOverlayProps {
     aspectRatio: SafeZoneAspectRatio;

@@ -243,3 +243,10 @@
     opacity: 0.85;
   }
 }
+
+/* Favorites: star "pop" when a project/folder is starred (FavoriteStarButton). */
+@keyframes favorite-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}

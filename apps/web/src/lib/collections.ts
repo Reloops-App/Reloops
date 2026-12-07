@@ -1,4 +1,17 @@
 import { groupByRoot, mimeKind, rootIdOf } from "@/lib/assetUtils";
+import { type CollectionSourceSelection, normalizeCollectionSourceSelections } from "@/lib/collectionSelections";
+
+export {
+  type CollectionSourceSelection,
+  MAX_COLLECTION_SOURCE_SELECTIONS,
+  collectionAssetProjectId,
+  collectionSelectionForFolder,
+  collectionSelectionKey,
+  collectionSelectionProjectIds,
+  collectionSelectionsUseLibrary,
+  filterAssetsForSelections,
+  normalizeCollectionSourceSelections,
+} from "@/lib/collectionSelections";
 
 export type CollectionSourceType = string;
 export type CollectionLayoutMode = "grid" | "list";
@@ -62,6 +75,8 @@ export type CollectionDefinition = {
     type: CollectionSourceType | null;
     project_id: string | null;
     folder_id: string | null;
+    /** Every project / folder the collection pulls from; the scalars above mirror selections[0]. */
+    selections: CollectionSourceSelection[];
     include_descendants: boolean;
     [key: string]: unknown;
   };
@@ -97,6 +112,7 @@ export type CollectionRecord = {
   source_type: CollectionSourceType | null;
   source_project_id: string | null;
   source_folder_id: string | null;
+  source_selections: CollectionSourceSelection[];
   appearance: CollectionAppearance;
   group_mode?: CollectionGroupMode;
   visible_fields: CollectionVisibleField[];
@@ -130,6 +146,10 @@ export type CollectionAsset = {
   name: string;
   type: string;
   project_id?: string | null;
+  /** The source project this row was loaded for (null = workspace library). */
+  collection_source_project_id?: string | null;
+  /** Name of that source project (the "Project name" filter). */
+  project_name?: string | null;
   created_by?: string | null;
   uploaded_by?: string | null;
   updated_by?: string | null;
@@ -734,6 +754,16 @@ export function normalizeSortKey(value: unknown): CollectionSortKey {
   return normalizeText(value, DEFAULT_SORT_KEY);
 }
 
+// Selections are read from the RAW source so a patch that only carries
+// `selections` isn't read as "cleared"; the scalars then mirror selections[0]
+// (same rule as the collections edge function).
+function withSourceSelections(rawSource: Record<string, unknown>, source: CollectionDefinition["source"]): CollectionDefinition["source"] {
+  const selections = normalizeCollectionSourceSelections(rawSource);
+  const first = selections[0];
+  if (!first) return { ...source, selections: [] };
+  return { ...source, selections, type: first.type, project_id: first.project_id, folder_id: first.folder_id };
+}
+
 export function normalizeCollectionDefinition(value: unknown): CollectionDefinition {
   const input = isRecord(normalizeJsonValue(value)) ? normalizeJsonValue(value) as Record<string, unknown> : {};
   const sourceInput = isRecord(input.source) ? input.source : {};
@@ -751,13 +781,14 @@ export function normalizeCollectionDefinition(value: unknown): CollectionDefinit
     version: typeof input.version === "number" && Number.isFinite(input.version)
       ? Math.max(1, Math.trunc(input.version))
       : 1,
-    source: {
+    source: withSourceSelections(sourceInput, {
       ...sourceInput,
       type: normalizeOptionalText(sourceInput.type),
       project_id: normalizeOptionalText(sourceInput.project_id ?? sourceInput.projectId),
       folder_id: normalizeOptionalText(sourceInput.folder_id ?? sourceInput.folderId),
+      selections: [],
       include_descendants: sourceInput.include_descendants !== false && sourceInput.includeDescendants !== false,
-    },
+    }),
     appearance: {
       ...appearanceInput,
       mode: normalizeLayoutMode(appearanceInput.mode ?? input.appearance),
@@ -828,10 +859,22 @@ export function mergeCollectionDefinitionPatch(
   const headerBackgroundPatch = isRecord(headerPatch.background) ? headerPatch.background : {};
   const headerIconPatch = isRecord(headerPatch.icon) ? headerPatch.icon : {};
 
+  const selectionsPatch = hasOwnProperty(payload, "source_selections")
+    ? payload.source_selections
+    : hasOwnProperty(sourcePatch, "selections")
+      ? sourcePatch.selections
+      : undefined;
+
   return normalizeCollectionDefinition({
     ...base,
     ...incomingDefinition,
-    source: {
+    source: selectionsPatch !== undefined
+      ? withoutSourceScalars({
+        ...base.source,
+        ...sourcePatch,
+        selections: Array.isArray(selectionsPatch) ? selectionsPatch : [],
+      })
+      : {
       ...base.source,
       ...sourcePatch,
       type: hasOwnProperty(payload, "source_type") || hasOwnProperty(payload, "sourceType")
@@ -925,6 +968,13 @@ export function mergeCollectionDefinitionPatch(
   });
 }
 
+// A new selection list replaces the source: drop the scalars so they are
+// re-derived from selections[0] (a null scalar would read as "cleared").
+function withoutSourceScalars(source: Record<string, unknown>) {
+  const { type: _type, project_id: _projectId, folder_id: _folderId, projectId: _p, folderId: _f, ...rest } = source;
+  return rest;
+}
+
 function hasOwnProperty(target: Record<string, unknown>, key: string) {
   return Object.prototype.hasOwnProperty.call(target, key);
 }
@@ -935,6 +985,7 @@ export function normalizeCollectionRecord(value: any): CollectionRecord {
       type: value?.source_type ?? null,
       project_id: value?.source_project_id ?? null,
       folder_id: value?.source_folder_id ?? null,
+      ...(Array.isArray(value?.source_selections) ? { selections: value.source_selections } : {}),
     },
     appearance: {
       mode: value?.appearance ?? DEFAULT_APPEARANCE,
@@ -967,6 +1018,7 @@ export function normalizeCollectionRecord(value: any): CollectionRecord {
     source_type: normalizeOptionalText(definition.source.type),
     source_project_id: normalizeOptionalText(definition.source.project_id),
     source_folder_id: normalizeOptionalText(definition.source.folder_id),
+    source_selections: definition.source.selections,
     appearance: normalizeLayoutMode(definition.appearance.mode),
     group_mode: normalizeGroupMode(definition.grouping.mode),
     visible_fields: normalizeVisibleFields(definition.fields.visible),
@@ -1123,7 +1175,7 @@ export function getCollectionAssetValue(row: CollectionAssetRow, field: Collecti
     case "storage_path":
       return raw.storage_path ?? asset.url ?? "";
     case "project_name":
-      return raw.project_name ?? raw.project?.name ?? "";
+      return raw.project_name ?? raw.project?.name ?? asset.project_name ?? "";
     case "metadata":
       return stringifyFilterValue(raw.metadata ?? raw.custom_metadata ?? raw.ai_metadata ?? raw.extracted_metadata ?? raw.content_metadata ?? "");
     case "usage_rights":
@@ -1231,7 +1283,12 @@ function toDateMs(value: unknown) {
 }
 
 function getDayBounds(value: unknown) {
-  const timestamp = toDateMs(value);
+  // a picked day ("2026-11-12") is that day in local time; new Date() would
+  // read it as UTC midnight, i.e. the previous day west of UTC
+  const dayOnly = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
+  const timestamp = dayOnly
+    ? new Date(Number(dayOnly[1]), Number(dayOnly[2]) - 1, Number(dayOnly[3])).getTime()
+    : toDateMs(value);
   if (timestamp === null) return null;
   const date = new Date(timestamp);
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -1293,6 +1350,32 @@ export function matchesCollectionFilter(row: CollectionAssetRow, filter: Collect
     return !(current === null || current === undefined || String(current).trim() === "" || current === "none");
   }
 
+  // Dates first: "is" (equals) / before / after compare by calendar day, so
+  // they must not fall into the generic equals below (a full timestamp never
+  // equals "2026-11-12").
+  if (fieldOption.kind === "date") {
+    const currentDate = toDateMs(current);
+    if (currentDate === null) return false;
+
+    const relativeDay = getRelativeDayBounds(filter.operator);
+    if (relativeDay) {
+      return currentDate >= relativeDay.start && currentDate < relativeDay.end;
+    }
+
+    const targetDay = getDayBounds(filter.value);
+    if (!targetDay) return false;
+
+    if (filter.operator === "equals") {
+      return currentDate >= targetDay.start && currentDate < targetDay.end;
+    }
+    if (filter.operator === "before") {
+      return currentDate < targetDay.start;
+    }
+    if (filter.operator === "after") {
+      return currentDate >= targetDay.end;
+    }
+  }
+
   if (filter.operator === "contains") {
     return stringifyFilterValue(current).toLowerCase().includes(String(filter.value ?? "").toLowerCase().trim());
   }
@@ -1318,29 +1401,6 @@ export function matchesCollectionFilter(row: CollectionAssetRow, filter: Collect
     return filter.operator === "in" ? matched : !matched;
   }
 
-  if (fieldOption.kind === "date") {
-    const currentDate = toDateMs(current);
-    if (currentDate === null) return false;
-
-    const relativeDay = getRelativeDayBounds(filter.operator);
-    if (relativeDay) {
-      return currentDate >= relativeDay.start && currentDate < relativeDay.end;
-    }
-
-    const targetDay = getDayBounds(filter.value);
-    if (!targetDay) return false;
-
-    if (filter.operator === "equals") {
-      return currentDate >= targetDay.start && currentDate < targetDay.end;
-    }
-    if (filter.operator === "before") {
-      return currentDate < targetDay.start;
-    }
-    if (filter.operator === "after") {
-      return currentDate >= targetDay.end;
-    }
-  }
-
   const leftNumber = toNumber(current);
   const rightNumber = toNumber(convertFieldValueForCompare(filter.field, filter.value, filter));
   if (leftNumber === null || rightNumber === null) return false;
@@ -1357,6 +1417,25 @@ export function matchesCollectionFilter(row: CollectionAssetRow, filter: Collect
     default:
       return false;
   }
+}
+
+/**
+ * Date filters ("is", before/after, today, last 7 days...) mean calendar days
+ * in the owner's time zone. Saved with each date filter so the share link,
+ * filtered on a UTC server, shows the same assets (collectionShare.ts).
+ */
+export function withFilterTimeZone(filters: CollectionFilter[], timeZone?: string): CollectionFilter[] {
+  let zone = timeZone;
+  if (!zone) {
+    try {
+      zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      zone = undefined;
+    }
+  }
+  if (!zone) return filters;
+  return filters.map((filter) =>
+    getCollectionFilterFieldOption(filter.field).kind === "date" ? { ...filter, time_zone: zone } : filter);
 }
 
 export function applyCollectionFilters(rows: CollectionAssetRow[], filters: CollectionFilter[]) {
@@ -1501,6 +1580,34 @@ export function getCollectionSourceLabel(
     return `${projectName} / ${path}`;
   }
   return path;
+}
+
+/**
+ * Short label for a whole selection list: one selection reads as before;
+ * folders of one project read "Project / Logos, Photos" (+ N more); a mix
+ * reads "<first> + N more".
+ */
+export function getCollectionSelectionsLabel(
+  selections: CollectionSourceSelection[],
+  projectsById: Map<string, CollectionProjectSummary>,
+  foldersById: Map<string, CollectionFolderRow>,
+) {
+  if (selections.length === 0) return "Choose source";
+  const [first] = selections;
+  if (selections.length === 1) {
+    return getCollectionSourceLabel(first.type, first.project_id, first.folder_id, projectsById, foldersById);
+  }
+  const allFolders = selections.every((entry) => entry.folder_id);
+  const sameScope = selections.every((entry) => entry.type === first.type && entry.project_id === first.project_id);
+  if (allFolders && sameScope) {
+    const scope = first.type === "workspace_folder"
+      ? "Workspace Library"
+      : projectsById.get(first.project_id ?? "")?.name ?? "Project";
+    const names = selections.map((entry) => foldersById.get(entry.folder_id ?? "")?.name ?? "Folder");
+    const shown = names.slice(0, 2).join(", ");
+    return names.length > 2 ? `${scope} / ${shown} + ${names.length - 2} more` : `${scope} / ${shown}`;
+  }
+  return `${getCollectionSourceLabel(first.type, first.project_id, first.folder_id, projectsById, foldersById)} + ${selections.length - 1} more`;
 }
 
 export function getFolderPath(folderId: string | null, foldersById: Map<string, CollectionFolderRow>) {
