@@ -26,3 +26,4 @@ docker-test-logs/
 # Locally installed demo skill and its installer state.
 /.agents/skills/video-demo/
 /skills-lock.json
+.firecrawl/

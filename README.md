@@ -6,7 +6,7 @@
   <a href="https://opensource.org/license/agpl-v3"><img src="https://img.shields.io/badge/License-AGPL%203.0-6854E5.svg" alt="License"></a>
   <a href="https://github.com/Reloops-App/reloops/stargazers"><img src="https://img.shields.io/github/stars/Reloops-App/reloops?style=flat&logo=github&color=6854E5" alt="GitHub stars"></a>
   <a href="https://github.com/Reloops-App/reloops/graphs/traffic"><img src="https://img.shields.io/badge/dynamic/json?color=2EC4D6&label=Total%20clones&query=%24.totalClones&url=https%3A%2F%2Fraw.githubusercontent.com%2FReloops-App%2Freloops%2Fmain%2Fclone-stats.json&logo=github" alt="Tracked total GitHub clones"></a>
-  <a href="https://discord.gg/sas5PUPqN"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Reloops Discord"></a>
+  <a href="https://discord.gg/wqheBM326"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Reloops Discord"></a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   ·
   <a href="#-self-hosted-or-hosted"><strong>Self-host vs hosted</strong></a>
   ·
-  <a href="https://discord.gg/sas5PUPqN"><strong>Discord</strong></a>
+  <a href="https://discord.gg/wqheBM326"><strong>Discord</strong></a>
   ·
   <a href="https://reloops.app"><strong>reloops.app</strong></a>
 </p>
@@ -164,7 +164,7 @@ This repository is the open-source, self-hosted version of Reloops. Prefer not t
 
 Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); `pnpm test` runs unit coverage, contracts, typechecks, and the production build, and [Testing](docs/TESTING.md) covers browser and backend integration checks. Report security issues as described in [SECURITY.md](SECURITY.md).
 
-Questions or ideas? Join the [Discord](https://discord.gg/sas5PUPqN).
+Questions or ideas? Join the [Discord](https://discord.gg/wqheBM326).
 
 ## 📄 License
 
