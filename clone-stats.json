@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "repository": "Reloops-App/Reloops",
   "trackingStartedAt": "2026-05-24",
-  "lastRecordedDay": "2026-12-07",
-  "totalClones": 2785,
-  "latestWindowClones": 316,
-  "latestWindowUniqueCloners": 183,
+  "lastRecordedDay": "2026-12-08",
+  "totalClones": 2805,
+  "latestWindowClones": 322,
+  "latestWindowUniqueCloners": 184,
   "latestWindow": {
-    "firstDay": "2026-11-24",
-    "lastDay": "2026-12-07",
-    "clones": 316,
-    "uniqueCloners": 183
+    "firstDay": "2026-11-25",
+    "lastDay": "2026-12-08",
+    "clones": 322,
+    "uniqueCloners": 184
   },
   "daily": {
     "2026-05-24": {
@@ -804,6 +804,10 @@
     "2026-12-07": {
       "clones": 43,
       "uniqueCloners": 20
+    },
+    "2026-12-08": {
+      "clones": 20,
+      "uniqueCloners": 16
     }
   }
 }
