@@ -12,6 +12,8 @@
 <p align="center">
   <a href="#-quick-start"><strong>Quick start</strong></a>
   ·
+  <a href="#-who-its-for"><strong>Who it's for</strong></a>
+  ·
   <a href="#-see-reloops-in-action"><strong>See it in action</strong></a>
   ·
   <a href="#-self-hosted-or-hosted"><strong>Self-host vs hosted</strong></a>
@@ -34,6 +36,28 @@ docker compose up -d --build --wait --wait-timeout 600
 ```
 
 Then open **http://127.0.0.1:6173**. For manual pnpm setup, environment variables, and ports, see the [Local Setup Guide](docs/SETUP.md).
+
+## 👋 Who It's For
+
+### For your own projects
+
+You make videos, thumbnails, photos, posters or posts, maybe with AI helping. The versions pile up in chats and your Downloads folder, and "make the left one bigger" never says which left one.
+
+- **Draw on it.** Circle the part you mean on an image, a video or a PDF, and write one line.
+- **Keep the good one.** Every version sits on the same file. Compare two side by side, or go back.
+- **Ask a friend.** Send a link and they can comment without an account.
+
+### For client work
+
+You send work to people who don't want another login. Reloops keeps their notes, your versions and their yes on the file itself.
+
+- **Guest review.** Clients open a link, say who they are and comment on the exact spot.
+- **Approvals you can find later.** Notes stay with the version they were made on, and files move from needs review to approved.
+- **Links you control.** End a link on a date, and choose whether it allows comments and downloads.
+
+### For people building with agents
+
+Give an agent its own API key and assign it files, as you would a teammate. It picks work up from its own queue, reads each note with its time and drawing coordinates, replies in the thread and uploads the next version. Your agent makes the edits with its own tools. Reloops gives it the feedback and keeps the result.
 
 ## 🗂️ Every File Type
 
@@ -100,13 +124,16 @@ This repository is the open-source, self-hosted version of Reloops. Prefer not t
 | | Self-hosted (this repo) | Hosted ([reloops.app](https://reloops.app)) |
 |---|:---:|:---:|
 | Workspaces, projects, folders, versions, comments, approvals | ✅ | ✅ |
-| Video, image, PDF, website, audio, and HTML5 review | ✅ | ✅ |
+| Video, image, PDF, audio, HTML5 banner, and website screenshot review | ✅ | ✅ |
+| Review on the live website, and 360° images | Not yet | ✅ |
 | Share links, collections, and guest comments | ✅ | ✅ |
 | Search and smart metadata | ✅ mock, or your OpenAI key | ✅ |
 | API keys for agents | ✅ | ✅ |
+| [Connect Claude, ChatGPT or Cursor](https://www.reloops.app/ai-agents) so it sees what was drawn and marks notes completed | Not yet | ✅ |
 | Managed cloud storage and workers | Bring your own | ✅ |
 | Website screenshot capture | With your `SCREENSHOTONE_ACCESS_KEY` | ✅ |
 | Email delivery | Wire up your own | ✅ |
+| Price | Free, AGPL-3.0 | From $29 a month after a 7-day trial, card needed |
 
 <details>
 <summary><strong>What exactly is included in the OSS package</strong></summary>
