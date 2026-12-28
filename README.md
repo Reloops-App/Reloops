@@ -62,7 +62,7 @@ Give an agent its own API key and assign it files, as you would a teammate. It p
 ## 🗂️ Every File Type
 
 <p align="center">
-  <img alt="Every file type stored, organized and reviewed in one place: video, images, PDFs, live websites, HTML5 ads, audio and social posts" src="docs/assets/readme/filetypes.png" />
+  <img alt="Every file type stored, organized and reviewed in one place: video, photos, PDFs, designs, HTML5 banners, audio and website screenshots" src="docs/assets/readme/filetypes.png" />
 </p>
 
 <p align="center">
