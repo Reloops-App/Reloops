@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
+import { formatBytes } from "@/lib/formatBytes"
 import { getAvatarInitials, AVATAR_FALLBACK_CLASS } from "@/lib/avatar-utils"
 import { Progress } from "@/components/ui/progress"
 import { toast } from "sonner"
@@ -62,14 +63,6 @@ type WorkspaceSettingsResponse = {
 /* ------------------------------------------------------------------ */
 /* Utilities                                                           */
 /* ------------------------------------------------------------------ */
-function formatBytes(bytes: number) {
-  if (!bytes) return "0 B"
-  const k = 1024
-  const sizes = ["B", "KB", "MB", "GB", "TB"]
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`
-}
-
 function getOrgLimits(org: Org | null) {
   const planDetails = org?.billing_plans
 
